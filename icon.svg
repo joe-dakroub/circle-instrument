@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Etched glass: the root cycle (gong: heavy inner ring), a bell (double ring), a drum cycle (dotted ring) with its note. All inside the 80% safe zone, so it also works as a maskable icon. -->
+  <rect width="512" height="512" fill="#000"/>
+  <g fill="none" stroke="#fff">
+    <circle cx="256" cy="256" r="190" stroke-width="6" stroke-opacity=".9"/>
+    <circle cx="256" cy="256" r="176" stroke-width="9" stroke-opacity=".75"/>
+    <circle cx="256" cy="150" r="58" stroke-width="5" stroke-opacity=".9"/>
+    <circle cx="256" cy="150" r="47" stroke-width="3" stroke-opacity=".75"/>
+    <circle cx="256" cy="150" r="40" stroke-width="3" stroke-opacity=".75"/>
+    <circle cx="186" cy="300" r="70" stroke-width="5" stroke-opacity=".9"/>
+    <circle cx="186" cy="300" r="59" stroke-width="5" stroke-dasharray="0 11" stroke-linecap="round" stroke-opacity=".8"/>
+    <circle cx="170" cy="282" r="24" stroke-width="4" stroke-opacity=".9"/>
+    <circle cx="336" cy="296" r="44" stroke-width="5" stroke-opacity=".9"/>
+    <circle cx="336" cy="296" r="34" stroke-width="3" stroke-opacity=".75"/>
+    <circle cx="336" cy="296" r="27" stroke-width="3" stroke-opacity=".75"/>
+  </g>
+</svg>

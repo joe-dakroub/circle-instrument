@@ -1,0 +1,3066 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="text-scale" content="scale">
+<meta name="color-scheme" content="only dark">
+<title>Circle instrument</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#000000">
+<script>
+  // Motion setting from Settings, applied before the first paint so nothing animates by mistake.
+  // Without a stored value (or without script) the page follows the system setting.
+  try { const m = localStorage.getItem('circle-motion'); if (m === 'reduce' || m === 'full') document.documentElement.dataset.motion = m; } catch { /* no storage */ }
+</script>
+<style>
+  /* ---------- Colour tokens ----------
+     Black glass, etched in white: the page is always black, and every other colour is near-white
+     text or white at a level of transparency. Circle fills stack, so a deeper circle is lighter
+     with no extra token. Two sets, measured with ?audit (APCA): base, and increased contrast (more).
+     Forced colours maps the active tokens to system colours below. */
+  :root {
+    /* only: the browser must not re-colour the page (Chrome on Android can auto-darken or lighten pages). */
+    color-scheme: only dark;
+
+    --base-page: oklch(0 0 0);
+    --base-text: oklch(0.93 0 0);           /* near white: pure white on black glares for some readers */
+    --base-muted: oklch(1 0 0 / 0.74);
+    --base-line: oklch(1 0 0 / 0.62);       /* button and control hairlines */
+    --base-surface: oklch(0 0 0 / 0.8);     /* panels and dialogs: dark glass over the circles */
+    --base-hover: oklch(1 0 0 / 0.08);
+    --base-active: oklch(1 0 0 / 0.18);     /* pressed, open or playing */
+    --base-circle-fill: oklch(1 0 0 / 0.045);
+    --base-strike-glow: oklch(1 0 0 / 0.16);
+    --base-frost: oklch(1 0 0 / 0.05);      /* soft inner edge of each circle: decorative */
+    --base-circle-line: oklch(1 0 0 / 0.58);
+    --base-playhead: oklch(0.93 0 0);       /* the brightest line: playheads and the stepped ring */
+
+    --more-page: oklch(0 0 0);
+    --more-text: oklch(1 0 0);
+    --more-muted: oklch(1 0 0 / 0.85);
+    --more-line: oklch(1 0 0 / 0.74);
+    --more-surface: oklch(0 0 0 / 0.92);
+    --more-hover: oklch(1 0 0 / 0.1);
+    --more-active: oklch(1 0 0 / 0.22);
+    --more-circle-fill: oklch(1 0 0 / 0.035);
+    --more-strike-glow: oklch(1 0 0 / 0.12);
+    --more-frost: oklch(1 0 0 / 0.03);
+    --more-circle-line: oklch(1 0 0 / 0.72);
+    --more-playhead: oklch(1 0 0);
+
+    /* Active tokens: the only names the rest of the page uses. */
+    --page: var(--base-page);
+    --text: var(--base-text);
+    --muted: var(--base-muted);
+    --line: var(--base-line);
+    --surface: var(--base-surface);
+    --hover: var(--base-hover);
+    --active: var(--base-active);
+    --circle-fill: var(--base-circle-fill);
+    --strike-glow: var(--base-strike-glow);
+    --frost: var(--base-frost);
+    --circle-line: var(--base-circle-line);
+    --playhead: var(--base-playhead);
+
+    @media (prefers-contrast: more) {
+      --page: var(--more-page);
+      --text: var(--more-text);
+      --muted: var(--more-muted);
+      --line: var(--more-line);
+      --surface: var(--more-surface);
+      --hover: var(--more-hover);
+      --active: var(--more-active);
+      --circle-fill: var(--more-circle-fill);
+      --strike-glow: var(--more-strike-glow);
+      --frost: var(--more-frost);
+      --circle-line: var(--more-circle-line);
+      --playhead: var(--more-playhead);
+    }
+
+    @media (forced-colors: active) {
+      --page: Canvas;
+      --text: CanvasText;
+      --muted: CanvasText;
+      --line: CanvasText;
+      --surface: Canvas;
+      --hover: Canvas;
+      --active: Highlight;
+      --circle-fill: Canvas;
+      --strike-glow: transparent;
+      --frost: transparent;
+      --circle-line: CanvasText;
+      --playhead: Highlight;
+    }
+
+    --target-size: 24px;
+    @media (pointer: coarse) { --target-size: 44px; }
+    --gap: 1rem;
+  }
+
+  /* ---------- Base ---------- */
+  body {
+    margin: 0;
+    font-family: system-ui, sans-serif;
+    line-height: 1.5;
+    background: var(--page);
+    color: var(--text);
+    overflow-wrap: break-word;
+  }
+  h1, h2 { line-height: 1.2; text-wrap: balance; }
+  p, li { text-wrap: pretty; max-inline-size: 60ch; }
+
+  :focus-visible {
+    /* Two-tone ring: one of the two tones always contrasts with the fill behind it. */
+    outline: .1875rem solid CanvasText;
+    outline-offset: .125rem;
+    box-shadow: 0 0 0 .375rem Canvas;
+  }
+
+  button {
+    font: inherit;
+    min-block-size: var(--target-size);
+    min-inline-size: var(--target-size);
+    padding: .25rem .875rem;
+    color: var(--text);
+    background: transparent;
+    border: 1px solid var(--line);
+    border-radius: .5rem;
+    cursor: pointer;
+    @media (hover: hover) { &:hover { background: var(--hover); } }
+  }
+  /* Active: pressed now, a pressed toggle, the open Controls button, or Play while playing.
+     The fill and the bright edge say it; forced colours use Highlight. */
+  button:active, button[aria-pressed="true"],
+  .fab:has(+ .controls-panel:popover-open), #play-button[data-playing] {
+    background: var(--active);
+    border-color: var(--text);
+    @media (forced-colors: active) { forced-color-adjust: none; background: Highlight; border-color: Highlight; color: HighlightText; }
+  }
+  /* Press feedback is different from the "on" state above, so pressing an active button still shows. */
+  button:active { scale: .96; }
+
+  .visually-hidden {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* ---------- Layout ---------- */
+  /* The page fills the screen height, and the instrument takes the space that is left. */
+  body { display: grid; grid-template-rows: 1fr; min-block-size: 100svh; }
+  main { padding: var(--gap); display: flex; flex-direction: column; }
+
+  .stage { flex: 1; display: flex; flex-direction: column; align-items: center; gap: .75rem; }
+  /* Side padding keeps the centred readout clear of the Controls button in the corner. */
+  .stage .readout { margin: 0; text-align: center; min-block-size: 1.5em; padding-inline: calc(var(--fab-size) + var(--gap)); }
+
+  /* ---------- Controls: a round button in the bottom-right corner opens a panel above it ----------
+     The panel holds a range input, so it is a group of native controls in a popover, not an ARIA menu.
+     The button never moves, so the panel uses fixed insets: no anchor positioning is needed. */
+  :root {
+    --fab-size: 3rem;
+    --fab-end: max(var(--gap), env(safe-area-inset-right, 0px));
+    --fab-bottom: max(var(--gap), env(safe-area-inset-bottom, 0px));
+  }
+  .fab {
+    position: fixed;
+    inset-block-end: var(--fab-bottom);
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    inline-size: var(--fab-size);
+    block-size: var(--fab-size);
+    padding: 0;
+    border-radius: 50%;
+    svg { inline-size: 1.5rem; block-size: 1.5rem; }
+  }
+  .fab-end { inset-inline-end: var(--fab-end); }
+  /* Play and Stop: always on screen (WCAG 2.2.2), in the other corner. */
+  .fab-start { inset-inline-start: max(var(--gap), env(safe-area-inset-left, 0px)); }
+  /* Edit sits above Play: hold it with one hand for Edit mode while the other hand edits. */
+  .fab-upper { inset-block-end: calc(var(--fab-bottom) + var(--fab-size) + .75rem); }
+  #edit-button { touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  #play-button:not([data-playing]) .icon-stop, #play-button[data-playing] .icon-play { display: none; }
+
+  .controls-panel {
+    position: fixed;
+    inset-block: auto calc(var(--fab-bottom) + var(--fab-size) + .5rem);
+    inset-inline: auto var(--fab-end);
+    margin: 0;
+    box-sizing: border-box;
+    max-block-size: calc(100svh - var(--fab-bottom) - var(--fab-size) - .5rem - var(--gap));
+    max-inline-size: calc(100vw - 2 * var(--fab-end));
+    overflow: auto;
+    flex-direction: column;
+    align-items: stretch;
+    gap: .5rem;
+    padding: .75rem;
+    color: var(--text);
+    background: var(--surface);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--line);
+    border-radius: .75rem;
+    &:popover-open { display: flex; }
+    button { text-align: start; }
+  }
+  /* No popover support: the panel stays open in the corner, and the script hides the button. */
+  .controls-panel:not([popover]) { display: flex; }
+  .volume { display: flex; align-items: center; gap: .75rem; padding-inline: .875rem; }
+  .volume input { flex: 1; inline-size: 8rem; min-block-size: var(--target-size); margin: 0; accent-color: var(--text); }
+
+  @container style(--motion: full) {
+    .controls-panel {
+      /* It grows out of the corner that touches the Controls button. */
+      transform-origin: 100% 100%;
+      opacity: 0;
+      scale: .96;
+      transition: opacity .15s, scale .15s, display .15s, overlay .15s;
+      transition-behavior: allow-discrete;
+      &:popover-open {
+        opacity: 1;
+        scale: 1;
+        transition-duration: .1s;
+        @starting-style { opacity: 0; scale: .96; }
+      }
+    }
+  }
+
+  /* ---------- Instrument ----------
+     Circles are the custom elements themselves. Ring positions come from the
+     instrument as --x, --y (centre) and --d (diameter), in % of the parent.
+     The camera is one transform on the "world" square inside the instrument's shadow root. */
+  @property --x { syntax: "<percentage>"; inherits: false; initial-value: 50%; }
+  @property --y { syntax: "<percentage>"; inherits: false; initial-value: 50%; }
+  @property --d { syntax: "<percentage>"; inherits: false; initial-value: 100%; }
+  @property --zoom { syntax: "<number>"; inherits: true; initial-value: 1; }
+  @property --tx { syntax: "<percentage>"; inherits: false; initial-value: 0%; }
+  @property --ty { syntax: "<percentage>"; inherits: false; initial-value: 0%; }
+
+  circle-instrument {
+    display: block;
+    position: relative;
+    align-self: stretch;
+    /* The basis is the minimum height: 60% of the screen, but at least 18rem when the
+       screen is wide enough. (Chrome does not use min-block-size for container units here.) */
+    flex: 1 0 max(min(18rem, 90vw), 60svh);
+    container-type: size;
+    overflow: clip;
+    /* The browser skips rendering when the instrument is off screen (with ?log or ?audit),
+       and the playheads pause. Size containment already comes from container-type. */
+    content-visibility: auto;
+    /* The surface takes every touch itself. The rest of the page keeps browser zoom and scroll. */
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+    --spring: linear(0, 0.097 4.2%, 0.301 8.3%, 0.521 12.5%, 0.712 16.7%, 0.855 20.8%, 0.95 25%, 1.005 29.2%, 1.031 33.3%, 1.038 37.5%, 1.035 41.7%, 1.028 45.8%, 1.019 50%, 1.012 54.2%, 1.006 58.3%, 1.002 62.5%, 1 66.7%, 0.999 70.8%, 1);
+  }
+  /* Fail open: if the script never runs, show the content after 2 s. */
+  circle-instrument:not(:defined) { visibility: hidden; animation: defined-fallback 0s 2s forwards; }
+  @keyframes defined-fallback { to { visibility: visible; } }
+
+  /* Strike glow: 1 at the strike, then back to 0. Not inherited, so the circles inside do not glow. */
+  @property --glow { syntax: '<number>'; inherits: false; initial-value: 0; }
+  :is(circle-cycle, circle-note) {
+    position: absolute;
+    box-sizing: border-box;
+    left: calc(var(--x, 50%) - var(--d, 100%) / 2);
+    top: calc(var(--y, 50%) - var(--d, 100%) / 2);
+    inline-size: var(--d, 100%);
+    block-size: var(--d, 100%);
+    /* Etched glass: a hairline, a faint fill that stacks with depth, and a soft inner edge.
+       Lines keep the same width on screen at every zoom. */
+    --etch: calc(1.5px / var(--zoom, 1));
+    --frost-edge: inset 0 0 calc(1.25rem / var(--zoom, 1)) var(--frost);
+    border: var(--etch) solid var(--circle-line);
+    border-radius: 50%;
+    /* The glow is a white layer over the fill. Its peak is at most 16% white, so a strike
+       changes the luminance by about 3%: below the 10% that makes a flash (WCAG 2.3.1). */
+    background: linear-gradient(color-mix(in oklab, var(--strike-glow) calc(var(--glow) * 100%), transparent) 0 0) var(--circle-fill);
+    box-shadow: var(--frost-edge);
+    &:focus-visible {
+      z-index: 1;
+      outline-width: calc(.1875rem / var(--zoom, 1));
+      outline-offset: calc(.125rem / var(--zoom, 1));
+      box-shadow: var(--frost-edge), 0 0 0 calc(.375rem / var(--zoom, 1)) Canvas;
+    }
+  }
+  /* Siblings re-space with a small spring when a circle is added or removed. Reduced motion: they jump. */
+  @container style(--motion: full) {
+    circle-instrument:state(ready) :is(circle-cycle, circle-note) {
+      transition: --x .6s var(--spring), --y .6s var(--spring), --d .6s var(--spring);
+    }
+  }
+  :is(circle-instrument, circle-cycle, circle-note)[hidden] { display: none; }
+
+  /* ---------- Voice marks ----------
+     Each voice has an etched ring just inside the outline, in the outline's colour: patterns, not
+     hues, so the voice never depends on colour (WCAG 1.4.1). The ring is a border style, so forced
+     colours keep it in a system colour. Its widths stay the same on screen at every zoom.
+     Drum: a dotted ring, like the tacks of a drum head. Bell: two thin rings, like the bands cast
+     on a bell. Gong: one heavy ring, like the turned rim of a gong. */
+  :is(circle-cycle, circle-note)::before {
+    content: "";
+    position: absolute;
+    inset: calc(3px / var(--zoom, 1));
+    border: var(--mark-width) var(--mark-style) var(--circle-line);
+    border-radius: 50%;
+    pointer-events: none;
+  }
+  :is(circle-cycle, circle-note):is([voice="drum"], :not([voice])) { --mark-style: dotted; --mark-width: calc(2.5px / var(--zoom, 1)); }
+  :is(circle-cycle, circle-note)[voice="bell"] { --mark-style: double; --mark-width: calc(4.5px / var(--zoom, 1)); }
+  :is(circle-cycle, circle-note)[voice="gong"] { --mark-style: solid; --mark-width: calc(3px / var(--zoom, 1)); }
+  /* Reduced motion: the circle that sounds now has a playhead-coloured ring instead of a sweep.
+     The ring is thin, so it is never a large flashing area (WCAG 2.3.1). */
+  :is(circle-cycle, circle-note):state(lit) {
+    --lit-ring: inset 0 0 0 var(--etch) var(--playhead);
+    border-color: var(--playhead);
+    box-shadow: var(--frost-edge), var(--lit-ring);
+    &:focus-visible { box-shadow: var(--frost-edge), var(--lit-ring), 0 0 0 calc(.375rem / var(--zoom, 1)) Canvas; }
+  }
+  /* A collapsed cycle has a dashed outline. Screen readers get aria-expanded. */
+  circle-cycle:state(collapsed) { border-style: dashed; }
+
+  /* ---------- Edit mode ----------
+     The selected circle keeps a bright outline while focus is in the edit tools. */
+  :is(circle-cycle, circle-note):state(selected):not(:focus-visible) {
+    outline: var(--etch) solid var(--text);
+    outline-offset: calc(3px / var(--zoom, 1));
+    @media (forced-colors: active) { outline-color: Highlight; }
+  }
+  /* Keyboard move: a double ring in the playhead colour. */
+  :is(circle-cycle, circle-note):state(moving) {
+    box-shadow: var(--frost-edge), inset 0 0 0 var(--etch) var(--playhead),
+      inset 0 0 0 calc(4px / var(--zoom, 1)) var(--page), inset 0 0 0 calc(5.5px / var(--zoom, 1)) var(--playhead);
+    &:focus-visible { box-shadow: var(--frost-edge), inset 0 0 0 var(--etch) var(--playhead),
+      inset 0 0 0 calc(4px / var(--zoom, 1)) var(--page), inset 0 0 0 calc(5.5px / var(--zoom, 1)) var(--playhead),
+      0 0 0 calc(.375rem / var(--zoom, 1)) Canvas; }
+  }
+  /* Drag and flick: the circle follows the finger (translate set by the script). */
+  :is(circle-cycle, circle-note):state(dragging) { z-index: 3; opacity: var(--drag-opacity, .8); pointer-events: none; }
+  circle-cycle:state(drop-target) { box-shadow: var(--frost-edge), inset 0 0 0 calc(3px / var(--zoom, 1)) var(--playhead); }
+
+  /* ---------- Edit tools: a toolbar for the selected circle ----------
+     A fixed, empty proxy box follows the selected circle on screen (the camera transform
+     would mislead anchor positioning). First choice: the free space beside the instrument,
+     level with the selected circle, so the tools cover no circle. Else below or above the
+     selected circle. The tools never cover the selected circle itself. */
+  .edit-anchor { position: fixed; pointer-events: none; anchor-name: --edit-target; }
+  /* A second proxy box follows the framed circle: the circle that fills the view. */
+  .frame-anchor { position: fixed; pointer-events: none; anchor-name: --edit-frame; }
+  .edit-tools {
+    box-sizing: border-box;
+    max-inline-size: min(23rem, calc(100vw - 1.5rem));
+    padding: .5rem .625rem .625rem;
+    color: var(--text);
+    background: var(--surface);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--line);
+    border-radius: .75rem;
+  }
+  @supports (position-area: block-end) {
+    .edit-tools {
+      position-anchor: --edit-target;
+      inset: auto;
+      inset-inline-start: anchor(--edit-frame end);
+      margin: .75rem;
+      min-inline-size: 15rem; /* too little room beside the instrument: try the next place */
+      align-self: anchor-center;
+      position-try-fallbacks: --tools-frame-start, --tools-below, --tools-above, --tools-inline-end, --tools-inline-start, --tools-inside;
+      position-visibility: always;
+    }
+  }
+  @position-try --tools-frame-start { inset: auto; inset-inline-end: anchor(--edit-frame start); align-self: anchor-center; }
+  /* span-all with anchor-center: centred on the circle, but kept inside the view. */
+  @position-try --tools-below { inset: auto; margin: .5rem; min-inline-size: 0; position-area: block-end span-all; justify-self: anchor-center; align-self: normal; }
+  @position-try --tools-above { inset: auto; margin: .5rem; min-inline-size: 0; position-area: block-start span-all; justify-self: anchor-center; align-self: normal; }
+  @position-try --tools-inline-end { inset: auto; margin: .5rem; min-inline-size: 0; position-area: span-all inline-end; align-self: anchor-center; }
+  @position-try --tools-inline-start { inset: auto; margin: .5rem; min-inline-size: 0; position-area: span-all inline-start; align-self: anchor-center; }
+  /* Last resort for a circle that fills the view: inside it, at the bottom. */
+  @position-try --tools-inside { inset: auto; min-inline-size: 0; position-area: center; align-self: end; justify-self: center; margin: 0 0 .75rem; }
+  @supports not (position-area: block-end) {
+    .edit-tools { position: fixed; inset: auto; margin: 0; } /* placed by the script */
+  }
+  /* A narrow screen has no room beside a circle: the tools dock above the round buttons,
+     so they do not cover the circles next to the selected one. */
+  @media (width < 40rem) {
+    .edit-tools {
+      position: fixed;
+      inset: auto max(var(--gap), env(safe-area-inset-right, 0px)) calc(var(--fab-bottom) + 2 * var(--fab-size) + 1.5rem) max(var(--gap), env(safe-area-inset-left, 0px));
+      margin: 0;
+      max-inline-size: none;
+      min-inline-size: 0;
+      position-area: none;
+      position-try-fallbacks: none;
+      justify-self: auto;
+      align-self: auto;
+    }
+    .edit-tools .edit-tools-title {
+      position: absolute; inline-size: 1px; block-size: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+    }
+  }
+  .edit-tools-title { margin: 0 0 .5rem; font-size: .875rem; color: var(--muted); max-inline-size: none; }
+  .edit-toolbar { display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: center; }
+  .tool-group { display: flex; align-items: center; gap: .375rem; }
+  .tool-group[hidden] { display: none; }
+  .tool-label { font-size: .875rem; color: var(--muted); }
+  .tool-value { min-inline-size: 7.5em; text-align: center; font-variant-numeric: tabular-nums; }
+  .tool-pitch { flex-wrap: wrap; }
+  .tool-pitch .tool-value { text-align: start; }
+  .tool-pitch input { inline-size: 7rem; min-block-size: var(--target-size); margin: 0; accent-color: var(--text); }
+  .edit-toolbar button { padding-inline: .625rem; }
+  .edit-tools button[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+
+  /* Menus in the edit tools (Move, Voice): popovers anchored to their trigger. */
+  .tool-menu {
+    margin: 0;
+    padding: .375rem;
+    color: var(--text);
+    background: var(--surface);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--line);
+    border-radius: .625rem;
+  }
+  @supports (position-area: block-end) {
+    [popover]:has(> [focusgroup~="menu"]) {
+      inset: auto;
+      margin-block: .25rem;
+      position-area: block-end span-inline-end;
+      position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    }
+  }
+  @supports not (position-area: block-end) {
+    [popover]:has(> [focusgroup~="menu"]) { position: fixed; inset: auto; } /* placed by the script */
+  }
+  [focusgroup~="menu"], [focusgroup~="menu"] > [role="group"] { display: flex; flex-direction: column; gap: .125rem; }
+  [focusgroup~="menu"] > button, [focusgroup~="menu"] > [role="group"] > button {
+    display: flex; align-items: center; gap: .5rem;
+    border-color: transparent; text-align: start; white-space: nowrap;
+  }
+  [focusgroup~="menu"] button::before { content: ""; flex: none; inline-size: 1.25rem; }
+  /* The check mark repeats aria-checked, so it has empty alternative text. */
+  [focusgroup~="menu"] button[aria-checked="true"]::before { content: "✓"; content: "✓" / ""; }
+
+  /* ---------- Help ---------- */
+  .keys { border-collapse: collapse; margin-block: .5rem 1rem; }
+  .keys th, .keys td { padding: .375rem .75rem .375rem 0; border-block-end: 1px solid var(--line); text-align: start; vertical-align: top; }
+  .keys caption { text-align: start; font-weight: 600; padding-block-end: .25rem; }
+  kbd { font: inherit; font-weight: 600; }
+
+  /* ---------- Motion ----------
+     --motion is "full" or "reduce": the system setting, unless Settings overrides it. Rules that
+     move things are inside @container style(--motion: full), so with reduce (or in a browser
+     without style queries) nothing moves. */
+  :root { --motion: full; }
+  @media (prefers-reduced-motion: reduce) { :root { --motion: reduce; } }
+  :root[data-motion="reduce"] { --motion: reduce; }
+  :root[data-motion="full"] { --motion: full; }
+
+  /* ---------- Dialog ---------- */
+  dialog {
+    box-sizing: border-box; /* the padding stays inside the maximum width on a narrow screen */
+    color: var(--text);
+    background: var(--surface);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--line);
+    border-radius: .75rem;
+    padding: 1.25rem;
+    max-inline-size: min(36rem, calc(100vw - 2rem));
+  }
+  dialog h1 { font-size: 1.5rem; margin-block: 0 .75rem; }
+  dialog h2 { font-size: 1.125rem; margin-block: 1.25rem .5rem; }
+  dialog:modal { overscroll-behavior: contain; }
+  dialog::backdrop {
+    background: oklch(0 0 0 / 0.5); /* decorative: dims the page in both schemes */
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+  dialog .actions { display: flex; justify-content: end; margin-block-start: 1rem; }
+
+  /* ---------- Settings ---------- */
+  .setting { margin: 0 0 1rem; padding: 0; border: 0; }
+  .setting legend, .setting .switch { font-weight: 600; }
+  .setting legend { padding: 0; margin-block-end: .25rem; }
+  .setting label { display: flex; align-items: center; gap: .625rem; min-block-size: var(--target-size); }
+  .setting .switch { justify-content: space-between; }
+  .setting input { margin: 0; accent-color: var(--text); inline-size: 1.125rem; block-size: 1.125rem; }
+  .setting input[switch] { inline-size: auto; }
+  .setting .hint { margin: .125rem 0 0; color: var(--muted); font-size: .9375rem; }
+  .setting [hidden] { display: none; }
+
+  /* ---------- Audit (only with ?audit) ---------- */
+  .audit, .intent-log { margin-block-start: 2rem; }
+  .intent-log h2 { font-size: 1.25rem; }
+  /* Room to scroll the log clear of the round buttons in the bottom corners. */
+  .intent-log { padding-block-end: calc(var(--fab-bottom) + 2 * var(--fab-size) + 1.5rem); }
+  .intent-log .table-wrap { overflow-x: auto; max-block-size: 20rem; }
+  .intent-log table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .intent-log th, .intent-log td { padding: .25rem .75rem; border-block-end: 1px solid var(--line); text-align: start; }
+  .audit h2 { font-size: 1.25rem; }
+  .audit .table-wrap { overflow-x: auto; }
+  .audit table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .audit caption { text-align: start; color: var(--muted); padding-block-end: .5rem; }
+  .audit th, .audit td { padding: .25rem .75rem; border-block-end: 1px solid var(--line); text-align: end; }
+  .audit th:first-child, .audit td:first-child { text-align: start; }
+</style>
+</head>
+<body>
+<main>
+  <h1 class="visually-hidden">Circle instrument</h1>
+  <section class="stage" aria-labelledby="stage-heading">
+    <h2 id="stage-heading" class="visually-hidden">Instrument</h2>
+    <circle-instrument label="Sketch 1" tempo="72">
+      <circle-cycle voice="gong" ratio="1/1" beats="4">
+        <circle-note voice="bell" ratio="3/2"></circle-note>
+        <circle-note voice="bell" ratio="2/1"></circle-note>
+        <circle-cycle voice="drum" ratio="4/3" beats="3">
+          <circle-note voice="drum" ratio="5/4"></circle-note>
+        </circle-cycle>
+      </circle-cycle>
+    </circle-instrument>
+    <!-- Edit tools for the selected circle (Edit mode). Right after the instrument, so Tab goes from the tree into them. -->
+    <div id="edit-tools" class="edit-tools" popover="manual">
+      <p id="edit-tools-title" class="edit-tools-title"></p>
+      <div role="toolbar" focusgroup="toolbar wrap" class="edit-toolbar" aria-labelledby="edit-tools-title">
+        <div role="group" aria-label="Circle" class="tool-group">
+          <button type="button" data-tool="add">Add</button>
+          <button type="button" data-tool="remove">Remove</button>
+          <button type="button" id="move-trigger" aria-haspopup="menu" aria-expanded="false" commandfor="move-menu" command="toggle-popover">Move</button>
+          <div id="move-menu" class="tool-menu" popover="auto"><div focusgroup="menu nomemory" aria-labelledby="move-trigger"></div></div>
+          <button type="button" id="voice-trigger" aria-haspopup="menu" aria-expanded="false" commandfor="voice-menu" command="toggle-popover">Voice</button>
+          <div id="voice-menu" class="tool-menu" popover="auto"><div focusgroup="menu nomemory" aria-labelledby="voice-trigger"><div role="group" aria-label="Voice">
+            <button type="button" role="menuitemradio" aria-checked="false" data-voice="drum">Drum</button>
+            <button type="button" role="menuitemradio" aria-checked="false" data-voice="bell">Bell</button>
+            <button type="button" role="menuitemradio" aria-checked="false" data-voice="gong">Gong</button>
+          </div></div></div>
+        </div>
+        <!-- The slider is the screen-reader path for pitch: VoiceOver swipes up or down, TalkBack uses the volume keys. -->
+        <div role="group" aria-labelledby="pitch-label" class="tool-group tool-pitch" data-group="pitch">
+          <span id="pitch-label" class="tool-label">Pitch</span>
+          <button type="button" data-tool="pitch-down" aria-label="Lower pitch" title="Lower pitch">−</button>
+          <input type="range" id="pitch-slider" min="0" max="12" step="1" value="0" aria-labelledby="pitch-label">
+          <button type="button" data-tool="pitch-up" aria-label="Higher pitch" title="Higher pitch">+</button>
+          <span id="pitch-value" class="tool-value" aria-hidden="true"></span>
+        </div>
+        <div role="group" aria-labelledby="beats-label beats-value" class="tool-group" data-group="beats">
+          <span id="beats-label" class="tool-label">Beats</span>
+          <button type="button" data-tool="beats-down" aria-label="Fewer beats" title="Fewer beats">−</button>
+          <span id="beats-value" class="tool-value"></span>
+          <button type="button" data-tool="beats-up" aria-label="More beats" title="More beats">+</button>
+        </div>
+        <div role="group" aria-label="History" class="tool-group">
+          <button type="button" data-tool="undo">Undo</button>
+          <button type="button" data-tool="done">Done</button>
+        </div>
+      </div>
+    </div>
+    <div id="edit-anchor" class="edit-anchor" aria-hidden="true"></div>
+    <div id="frame-anchor" class="frame-anchor" aria-hidden="true"></div>
+    <!-- Visual copy of the focused circle's name. Screen readers already speak it on focus. -->
+    <p class="readout" id="readout" aria-hidden="true"></p>
+  </section>
+</main>
+
+<!-- The panel comes right after its button, so it is next in the Tab order and needs no aria-details. -->
+<button type="button" id="edit-button" class="fab fab-start fab-upper" aria-pressed="false">
+  <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M4 20l1-4.5L15.5 5a2.1 2.1 0 0 1 3 3L8 18.5z"/><path d="M13.5 7l3 3"/>
+  </svg>
+  <span class="visually-hidden">Edit</span>
+</button>
+<button type="button" id="play-button" class="fab fab-start">
+  <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M8 5.5v13l10.5-6.5z"/></svg>
+  <svg class="icon-stop" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><rect x="6.5" y="6.5" width="11" height="11" rx="1"/></svg>
+  <span class="visually-hidden">Play</span>
+</button>
+<button type="button" id="controls-button" class="fab fab-end" popovertarget="controls">
+  <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+    <path d="M4 6h16M4 12h16M4 18h16"/>
+    <circle cx="9" cy="6" r="2.5" fill="currentColor" stroke="none"/>
+    <circle cx="15" cy="12" r="2.5" fill="currentColor" stroke="none"/>
+    <circle cx="11" cy="18" r="2.5" fill="currentColor" stroke="none"/>
+  </svg>
+  <span class="visually-hidden">Controls</span>
+</button>
+<div id="controls" class="controls-panel" popover role="group" aria-labelledby="controls-button">
+  <button type="button" id="sound-button">Start sound</button>
+  <label class="volume" for="volume">Volume <input type="range" id="volume" min="0" max="100" step="5" value="80"></label>
+  <button type="button" id="show-all">Show all</button>
+  <button type="button" id="settings-button" command="show-modal" commandfor="settings">Settings</button>
+  <button type="button" id="help-button" command="show-modal" commandfor="help">Help</button>
+</div>
+
+<dialog id="settings" aria-labelledby="settings-title" closedby="any">
+  <h1 id="settings-title">Settings</h1>
+  <fieldset class="setting" aria-describedby="motion-hint">
+    <legend>Motion</legend>
+    <label><input type="radio" name="motion" value="system" checked> <span>Same as the system <span id="motion-now"></span></span></label>
+    <label><input type="radio" name="motion" value="reduce"> Reduce motion</label>
+    <label><input type="radio" name="motion" value="full"> Full motion</label>
+    <p class="hint" id="motion-hint">With reduced motion, the view cuts instead of flying, a ring steps from circle to circle instead of the playhead lines, and circles jump to their new places.</p>
+  </fieldset>
+  <div class="setting">
+    <label class="switch">Announce strikes <input type="checkbox" switch id="announce-strikes" aria-describedby="announce-hint"></label>
+    <p class="hint" id="announce-hint">A screen reader says the name of each circle that you strike. Playback is never announced.</p>
+  </div>
+  <div class="setting">
+    <label class="switch">Keep the screen on <input type="checkbox" switch id="keep-awake" aria-describedby="awake-hint"></label>
+    <p class="hint" id="awake-hint">The screen does not dim or lock while this page shows.</p>
+  </div>
+  <div class="setting" id="fullscreen-setting" hidden>
+    <button type="button" id="fullscreen-button">Full screen</button>
+    <p class="hint">Escape, or this button, leaves full screen.</p>
+  </div>
+  <form method="dialog" class="actions">
+    <button autofocus>Close</button>
+  </form>
+</dialog>
+
+<dialog id="help" aria-labelledby="help-title" closedby="any">
+  <h1 id="help-title">Help</h1>
+  <p>This page is step 8 of the circle instrument prototype: the circles, how to move between them, the view, the input from every device, the sound, playback, editing, and the voice marks and mix. When a focused circle is too small to see well, the view zooms in to its cycle.</p>
+  <p>Each circle plays its voice: drum, bell or gong. You can see the voice in the ring etched just inside the circle's outline:</p>
+  <ul>
+    <li>Drum: a ring of dots.</li>
+    <li>Bell: two thin rings.</li>
+    <li>Gong: one heavy ring.</li>
+  </ul>
+  <p>A circle glows for a moment when it sounds. The cycle that fills the view sounds near and clear. The cycles around it sound quieter and further away, and each circle sounds from its side of the view.</p>
+  <p>The round Play button in the bottom-left corner plays the instrument, and changes to Stop. Each cycle loops on its own: its circles sound in turn, clockwise from the top, and a playhead line turns to show where it is. With reduced motion, the circle that sounds gets a coloured ring instead. Cycles with different numbers of beats make a polyrhythm.</p>
+  <p>The round Controls button in the bottom-right corner opens Start sound, Volume, Show all, Settings and Help. Select Start sound before you strike the circles: browsers do not let a page make sound until you select a control. Play also starts the sound. Volume sets the level of the instrument only.</p>
+  <table class="keys">
+    <caption>Keys in the instrument</caption>
+    <thead><tr><th scope="col">Key</th><th scope="col">Action</th></tr></thead>
+    <tbody>
+      <tr><th scope="row"><kbd>Tab</kbd></th><td>Moves focus into the instrument and out again.</td></tr>
+      <tr><th scope="row"><kbd>Down arrow</kbd>, <kbd>Up arrow</kbd></th><td>Moves to the next or previous circle on the same ring. At the end of the ring, focus goes back to the start.</td></tr>
+      <tr><th scope="row"><kbd>Right arrow</kbd></th><td>Expands a collapsed cycle. On an expanded cycle, moves into its first circle.</td></tr>
+      <tr><th scope="row"><kbd>Left arrow</kbd></th><td>Collapses an expanded cycle. On a circle or a collapsed cycle, moves out to the cycle that contains it.</td></tr>
+      <tr><th scope="row"><kbd>Home</kbd>, <kbd>End</kbd></th><td>Moves to the first or last circle on the ring.</td></tr>
+      <tr><th scope="row"><kbd>Enter</kbd>, <kbd>Space</kbd></th><td>Strikes the focused circle.</td></tr>
+      <tr><th scope="row"><kbd>*</kbd></th><td>Expands all the cycles on the ring.</td></tr>
+      <tr><th scope="row"><kbd>P</kbd></th><td>Plays or stops the instrument, as the Play button does.</td></tr>
+      <tr><th scope="row"><kbd>Escape</kbd></th><td>Shows the whole instrument. The view zooms in again when you move to a different ring.</td></tr>
+      <tr><th scope="row"><kbd>E</kbd></th><td>Changes between Play mode and Edit mode.</td></tr>
+    </tbody>
+  </table>
+  <h2>Editing</h2>
+  <p>The round Edit button above Play changes to Edit mode. Select it again to go back to Play mode. On a touch screen, you can also hold it down with one hand: Edit mode stays on until you let go. In Edit mode, the focused circle is the selected circle, and its edit tools show next to the instrument. In the edit tools, Left and Right arrows move between the tools. Escape goes back to the circle and stays in Edit mode; Done goes back to the circle and to Play mode.</p>
+  <ul>
+    <li>Add puts a new circle on the ring of the selected cycle. On a circle that is not a cycle, Add makes it a cycle that holds the new circle. A cycle can hold 12 circles, the instrument can hold 40, and circles can be 3 levels inside the root cycle.</li>
+    <li>Remove takes away the selected circle and the circles in it. The root cycle stays.</li>
+    <li>Move opens a menu of the places the circle can go. Choose a place lets you move it with the arrow keys, or tap the cycle to put it in.</li>
+    <li>Voice sets drum, bell or gong. Pitch steps through the intervals from unison to an octave: a higher pitch is a smaller circle. Beats sets the length of a cycle's loop, from 1 to 16 beats.</li>
+    <li>Undo takes back the last edit. You can undo up to 100 edits.</li>
+  </ul>
+  <table class="keys">
+    <caption>Keys for editing, in Edit mode, on a circle</caption>
+    <thead><tr><th scope="col">Key</th><th scope="col">Action</th></tr></thead>
+    <tbody>
+      <tr><th scope="row"><kbd>A</kbd></th><td>Adds a circle to the focused circle.</td></tr>
+      <tr><th scope="row"><kbd>Delete</kbd>, <kbd>Backspace</kbd></th><td>Removes the focused circle.</td></tr>
+      <tr><th scope="row"><kbd>M</kbd></th><td>Starts a move. Down and Up arrows move the circle around its ring, Left arrow moves it out of its cycle, and Right arrow moves it into the next cycle on the ring. Enter or Space drops it, and Escape puts it back.</td></tr>
+      <tr><th scope="row"><kbd>+</kbd>, <kbd>-</kbd></th><td>Raises or lowers the pitch one step.</td></tr>
+      <tr><th scope="row"><kbd>Command</kbd> <kbd>Z</kbd> or <kbd>Control</kbd> <kbd>Z</kbd></th><td>Undoes the last edit. This works everywhere on the page.</td></tr>
+    </tbody>
+  </table>
+  <p>In the Move and Voice menus, Up and Down arrows move between the choices, Enter or Space selects one, and Escape closes the menu.</p>
+  <p>With VoiceOver or TalkBack in Edit mode, double-tap a circle to open its edit tools. The pitch is a slider: with VoiceOver, swipe up or down; with TalkBack, use the volume keys.</p>
+  <p>With VoiceOver or TalkBack, swipe right or left to move through the circles, and double-tap to strike one. A collapsed cycle has a dashed outline, and its circles are skipped. Show all, in Controls, shows the whole instrument again.</p>
+  <h2>Touch, mouse and trackpad</h2>
+  <ul>
+    <li>Tap or click a circle to strike it. Each finger strikes its own circle.</li>
+    <li>To zoom, pinch with two fingers outside the circle that fills the view. Pinch out over a cycle to zoom in to it, and pinch in to zoom out. On a trackpad, pinch anywhere on the instrument.</li>
+    <li>Tap outside the circle that fills the view to zoom out one level.</li>
+  </ul>
+  <p>In Edit mode:</p>
+  <ul>
+    <li>Tap or click a circle to select it. Tap the empty space of the selected cycle to add a circle at that place on its ring.</li>
+    <li>Drag a circle with the mouse, or touch and hold it, then drag. Drop it in a cycle to move it there.</li>
+    <li>Flick a circle away quickly to remove it.</li>
+    <li>Put two fingers on a circle and pinch to change its pitch: spread them for a lower pitch, and pinch in for a higher one.</li>
+    <li>The edit tools do each of these with one tap, too.</li>
+  </ul>
+  <h2>Settings</h2>
+  <p>Settings, in Controls, sets the motion (the same as the system, reduced or full), whether a screen reader announces each strike, and whether the screen stays on. Where the browser allows it, it also has a Full screen button. The settings stay for your next visit.</p>
+  <p>Add <code>?log</code> to the address to see each input as an intent, or <code>?audit</code> to check the colour contrast of every theme. Escape closes this dialog.</p>
+  <form method="dialog" class="actions">
+    <button autofocus>Close</button>
+  </form>
+</dialog>
+
+<script type="module">
+  // ---------- Fallbacks for Invoker Commands and closedby (no dependencies) ----------
+  if (!('commandForElement' in HTMLButtonElement.prototype)) {
+    document.addEventListener('click', (e) => {
+      const button = e.target.closest('button[command][commandfor]');
+      const target = document.getElementById(button?.getAttribute('commandfor'));
+      if (!target) return;
+      if (button.getAttribute('command') === 'show-modal') target.showModal();
+      else if (button.getAttribute('command') === 'toggle-popover') target.togglePopover();
+    });
+  }
+  if (!('closedBy' in HTMLDialogElement.prototype)) {
+    const outside = (e, d) => {
+      const r = d.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
+      let pressedOutside = false;
+      dialog.addEventListener('pointerdown', (e) => { pressedOutside = outside(e, dialog); });
+      dialog.addEventListener('pointerup', (e) => { if (pressedOutside && outside(e, dialog)) dialog.close(); });
+    }
+  }
+
+  // ---------- Names: voices and intervals ----------
+  const VOICES = { drum: 'Drum', bell: 'Bell', gong: 'Gong' };
+  const INTERVALS = {
+    '1/1': 'unison', '16/15': 'minor second', '9/8': 'major second', '6/5': 'minor third',
+    '5/4': 'major third', '4/3': 'perfect fourth', '45/32': 'tritone', '3/2': 'perfect fifth',
+    '8/5': 'minor sixth', '5/3': 'major sixth', '7/4': 'harmonic seventh', '16/9': 'minor seventh',
+    '9/5': 'minor seventh', '15/8': 'major seventh', '2/1': 'octave', '3/1': 'octave and a fifth',
+    '4/1': 'two octaves',
+  };
+  const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+  function parseRatio(text) {
+    const m = /^\s*(\d+)\s*(?:[/:]\s*(\d+))?\s*$/.exec(text ?? '');
+    const n = m ? Number(m[1]) : 1, d = m ? Number(m[2] ?? 1) : 1;
+    if (!n || !d) return { n: 1, d: 1 };
+    const g = gcd(n, d);
+    return { n: n / g, d: d / g };
+  }
+  function intervalName({ n, d }) {
+    if (INTERVALS[`${n}/${d}`]) return INTERVALS[`${n}/${d}`];
+    if (n < d && INTERVALS[`${d}/${n}`]) return `${INTERVALS[`${d}/${n}`]} below`;
+    return `${n} to ${d}`;
+  }
+  const voiceName = (el) => VOICES[el.voice] ?? el.voice;
+  const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+
+  // One place builds every accessible name, so the wording is easy to tune after screen-reader tests.
+  function nameOf(item, parent, index, count) {
+    const isCycle = item instanceof CircleCycle;
+    const parts = [isCycle ? `${voiceName(item)} cycle` : voiceName(item)];
+    if (parent) parts.push(intervalName(item.ratio));
+    if (isCycle) parts.push(plural(item.beats, 'beat'));
+    if (parent) parts.push(`step ${index + 1} of ${count}`, `in ${voiceName(parent)} cycle`);
+    return parts.join(', ');
+  }
+
+  // ---------- ARIA through ElementInternals, with an attribute fallback ----------
+  const ARIA_MIXIN = 'role' in ElementInternals.prototype;
+  function setAria(host, internals, prop, value) {
+    if (ARIA_MIXIN) { internals[prop] = value; return; }
+    const attr = prop === 'role' ? 'role' : `aria-${prop.slice(4).toLowerCase()}`;
+    if (value == null) host.removeAttribute(attr); else host.setAttribute(attr, value);
+  }
+
+  // ---------- Custom elements ----------
+  // A circle in the tree: circle-note, or circle-cycle (which holds more circles).
+  class CircleItem extends HTMLElement {
+    #internals;
+    accessibleName = '';
+    constructor() {
+      super();
+      this.#internals = this.attachInternals();
+      this.aria('role', 'treeitem');
+    }
+    aria(prop, value) { setAria(this, this.#internals, prop, value); }
+    setState(name, on) {
+      try { on ? this.#internals.states.add(name) : this.#internals.states.delete(name); } catch { /* no custom states: the dashed outline is lost, aria-expanded stays */ }
+    }
+    // Set by layoutRing: centre (x, y) and radius r, as fractions of the parent's diameter.
+    geometry = null;
+    get voice() { return this.getAttribute('voice') ?? 'drum'; }
+    get ratio() { return parseRatio(this.getAttribute('ratio')); }
+  }
+  const isItem = (node) => node instanceof CircleItem;
+
+  class CircleNote extends CircleItem {}
+
+  const cycleSheet = new CSSStyleSheet();
+  cycleSheet.replaceSync(`
+    .group { position: absolute; inset: 0; border-radius: 50%; }
+    /* The playhead: a hand from the centre to the top, turned by a compositor animation.
+       It passes under the child circles and never takes a press. */
+    .hand {
+      --w: calc(1.5px / var(--zoom, 1));
+      position: absolute;
+      left: calc(50% - var(--w) / 2);
+      top: 0;
+      inline-size: var(--w);
+      block-size: 50%;
+      transform-origin: 50% 100%;
+      background: var(--playhead);
+      border-radius: var(--w);
+      pointer-events: none;
+    }
+    .hand[hidden] { display: none; }
+  `);
+
+  class CircleCycle extends CircleItem {
+    #expanded = true;
+    #group;
+    constructor() {
+      super();
+      // The shadow group gives the tree its treeitem > group > treeitem structure
+      // without changing the score markup.
+      const root = this.attachShadow({ mode: 'open' });
+      root.adoptedStyleSheets = [cycleSheet];
+      this.#group = document.createElement('div');
+      this.#group.className = 'group';
+      this.#group.setAttribute('role', 'group');
+      this.#group.setAttribute('part', 'group');
+      this.#group.append(document.createElement('slot'));
+      this.hand = document.createElement('div');
+      this.hand.className = 'hand';
+      this.hand.hidden = true;
+      this.hand.setAttribute('aria-hidden', 'true');
+      root.append(this.hand, this.#group);
+    }
+    get beats() {
+      const beats = Number.parseInt(this.getAttribute('beats'), 10);
+      return beats > 0 ? beats : 4;
+    }
+    get items() { return [...this.children].filter(isItem); }
+    get expanded() { return this.#expanded; }
+    set expanded(on) {
+      if (this.#expanded === !!on) return;
+      this.#expanded = !!on;
+      // Collapsing affects navigation only (plan, open question): the circles stay
+      // on screen, but leave the focus order and the accessibility tree.
+      this.#group.inert = !on;
+      this.setState('collapsed', !on);
+      this.dispatchEvent(new Event('circle-toggle', { bubbles: true }));
+    }
+  }
+
+  // Ring layout, static for now (step 3 adds the camera and transitions).
+  // A child's angle is its step in time, clockwise from the top. Its size falls as its ratio rises.
+  function layoutRing(kids) {
+    const n = kids.length;
+    if (!n) return;
+    const EDGE = 0.08, GAP = 0.06; // in units of the parent's radius
+    const inverse = kids.map((k) => Math.min(2, k.ratio.d / k.ratio.n));
+    let scale = 0.5, radii, ring;
+    for (let i = 0; i < 60; i++) {
+      radii = inverse.map((v) => Math.min(0.45, scale * v));
+      ring = 1 - EDGE - Math.max(...radii);
+      const chord = 2 * ring * Math.sin(Math.PI / n);
+      const pairs = n === 1 ? [] : n === 2 ? [[0, 1]] : radii.map((_, j) => [j, (j + 1) % n]);
+      if (pairs.every(([a, b]) => chord >= radii[a] + radii[b] + GAP)) break;
+      scale *= 0.93;
+    }
+    kids.forEach((kid, i) => {
+      const angle = -Math.PI / 2 + (2 * Math.PI * i) / n;
+      kid.geometry = { x: 0.5 + 0.5 * ring * Math.cos(angle), y: 0.5 + 0.5 * ring * Math.sin(angle), r: radii[i] / 2 };
+      kid.style.setProperty('--x', `${(100 * kid.geometry.x).toFixed(3)}%`);
+      kid.style.setProperty('--y', `${(100 * kid.geometry.y).toFixed(3)}%`);
+      kid.style.setProperty('--d', `${(100 * radii[i]).toFixed(3)}%`);
+    });
+  }
+
+  // A circle's centre and radius in world units: the world is a 1 by 1 square, and the root fills it.
+  function worldGeometry(item) {
+    const parent = item?.parentElement;
+    if (!(parent instanceof CircleCycle) || !item.geometry) return { cx: 0.5, cy: 0.5, r: 0.5 };
+    const p = worldGeometry(parent), size = 2 * p.r;
+    return { cx: p.cx - p.r + item.geometry.x * size, cy: p.cy - p.r + item.geometry.y * size, r: item.geometry.r * size };
+  }
+
+  const instrumentSheet = new CSSStyleSheet();
+  instrumentSheet.replaceSync(`
+    .world {
+      --side: calc(100cqmin - 1.5rem);
+      position: absolute;
+      inline-size: var(--side);
+      block-size: var(--side);
+      left: calc(50cqi - var(--side) / 2);
+      top: calc(50cqb - var(--side) / 2);
+      transform-origin: 0 0;
+      transform: translate(var(--tx, 0%), var(--ty, 0%)) scale(var(--zoom, 1));
+    }
+    /* The camera flies. Reduced motion: it cuts. */
+    @container style(--motion: full) {
+      :host(:state(ready):not(:state(gesturing))) .world {
+        transition: --tx .45s cubic-bezier(.2, .7, .2, 1), --ty .45s cubic-bezier(.2, .7, .2, 1), --zoom .45s cubic-bezier(.2, .7, .2, 1);
+      }
+    }
+  `);
+
+  // ---------- Editing helpers ----------
+  const MAX_CIRCLES = 40, MAX_RING = 12, MAX_DEPTH = 4; // depth 1 is the root cycle
+  const LONG_PRESS_MS = 450;
+  // Pitch steps, low to high. A higher ratio is a higher pitch and a smaller circle.
+  const RATIOS = ['1/1', '16/15', '9/8', '6/5', '5/4', '4/3', '45/32', '3/2', '8/5', '5/3', '16/9', '15/8', '2/1'];
+  const ratioValue = (r) => r.n / r.d;
+  function ratioIndex(r) {
+    const v = ratioValue(r);
+    let best = 0;
+    RATIOS.forEach((t, i) => { if (Math.abs(ratioValue(parseRatio(t)) - v) < Math.abs(ratioValue(parseRatio(RATIOS[best])) - v)) best = i; });
+    return best;
+  }
+  const isRootItem = (item) => !(item.parentElement instanceof CircleCycle);
+  function depthOf(item) { let d = 0; for (let e = item; isItem(e); e = e.parentElement) d++; return d; }
+  function heightOf(item) { return 1 + Math.max(0, ...(item instanceof CircleCycle ? item.items.map(heightOf) : [])); }
+  // Can this circle go into that cycle? Not into itself or its own circles, not too deep, not into a full ring.
+  function canPlace(item, into) {
+    if (!(into instanceof CircleCycle) || into === item || item.contains(into)) return false;
+    if (depthOf(into) + heightOf(item) > MAX_DEPTH) return false;
+    return into.items.filter((k) => k !== item).length < MAX_RING;
+  }
+  // The place on a ring for a screen point: the index between the two children on either side of
+  // its angle (clockwise from the top), counted without the circle that moves.
+  function angleIndex(cycle, x, y, exclude = null) {
+    const n = cycle.items.filter((k) => k !== exclude).length;
+    if (!n) return 0;
+    const c = screenCircleOf(cycle);
+    let a = Math.atan2(x - c.x, -(y - c.y));
+    if (a < 0) a += 2 * Math.PI;
+    return Math.min(n, Math.floor(a / ((2 * Math.PI) / n)) + 1);
+  }
+  const shortName = (item) => item.accessibleName.split(', step')[0];
+  function screenCircleOf(el) {
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, r: r.width / 2 };
+  }
+
+  // ---------- Intents ----------
+  // Input adapters (pointer, wheel and gesture, keyboard, assistive tech) only produce intents.
+  // The instrument applies focus and zoom itself, and sends every intent out as a
+  // 'circle-intent' event: { type, source, target, ...details }. The sound engine plays the strikes,
+  // and the transport answers 'play'.
+  const POINTER_MEMORY_MS = 500;
+  const coarsePointer = matchMedia('(pointer: coarse)');
+
+  // A circle's centre and radius on screen, from its (transformed) box.
+  function screenCircle(el) {
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, r: r.width / 2 };
+  }
+  const inside = (c, x, y) => Math.hypot(x - c.x, y - c.y) <= c.r;
+
+  // Roving tab stop. The active circle has tabindex 0. Other notes have -1. Other cycles have
+  // no tabindex: a shadow host with a negative tabindex takes its whole subtree out of the
+  // Tab order, so Tab could not reach a focused circle inside it. A cycle gets tabindex 0
+  // when it becomes the tab stop, before it takes focus.
+  function setTabStop(item, active) {
+    if (active) item.tabIndex = 0;
+    else if (item instanceof CircleCycle) item.removeAttribute('tabindex');
+    else item.tabIndex = -1;
+  }
+
+  class CircleInstrument extends HTMLElement {
+    static observedAttributes = ['label'];
+    #internals;
+    #active = null;
+    #status = document.createElement('div');
+    #announceTimer = 0;
+    #observer = new MutationObserver(() => this.refresh());
+    #world;
+    #side = 0;                  // world size in CSS px
+    #framed = null;             // the cycle that fills the view; null is the whole instrument
+    #cam = { zoom: 1, cx: 0.5, cy: 0.5 };
+    #cameraItem = null;         // the focused circle the camera follows
+    #holdRing = undefined;      // after Show all or a pinch: the ring where the camera stays put
+    #lastPointer = -Infinity;
+    #lastKey = -Infinity;
+    #focusing = false;          // true while the instrument itself moves focus
+    #pointers = new Map();      // pointerId -> { x, y, camera }
+    #pinch = null;              // { d0, x0, y0, into }
+    #wheel = { sum: 0, last: -Infinity, lastEvent: -Infinity, cooldown: 0 };
+    #gesture = { stepped: false };
+    #mostPointers = 0;
+    #mode = 'play';             // 'play' or 'edit'
+    #moving = null;             // the circle in a keyboard (or tap-to-place) move
+    #dropOver = null;           // the cycle under a dragged circle
+    #pitchPinch = null;         // { item, d0, steps, pointers }
+    #resize = new ResizeObserver(() => {
+      this.#side = this.#world.offsetWidth;
+      this.#updateCamera();
+    });
+    #onDocumentKey = () => { this.#lastKey = performance.now(); };
+
+    constructor() {
+      super();
+      this.#internals = this.attachInternals();
+      setAria(this, this.#internals, 'role', 'tree');
+      // The world holds the circles; the camera is one transform on it. A plain div
+      // between the tree and its items is ignored in the accessibility tree.
+      const root = this.attachShadow({ mode: 'open' });
+      root.adoptedStyleSheets = [instrumentSheet];
+      this.#world = document.createElement('div');
+      this.#world.className = 'world';
+      this.#world.setAttribute('part', 'world');
+      this.#world.append(document.createElement('slot'));
+      root.append(this.#world);
+
+      this.addEventListener('keydown', (e) => this.#onKeydown(e));
+      this.addEventListener('pointerdown', (e) => this.#onPointerDown(e));
+      this.addEventListener('pointermove', (e) => this.#onPointerMove(e));
+      for (const type of ['pointerup', 'pointercancel']) this.addEventListener(type, (e) => this.#onPointerUp(e));
+      this.addEventListener('wheel', (e) => this.#onWheel(e), { passive: false });
+      // Safari's own pinch events: a fallback only, for when no ctrl+wheel event arrives.
+      this.addEventListener('gesturestart', (e) => { e.preventDefault(); this.#gesture.stepped = false; });
+      this.addEventListener('gesturechange', (e) => this.#onGestureChange(e));
+      this.addEventListener('focusin', (e) => this.#onFocusIn(e));
+      this.addEventListener('click', (e) => this.#onClick(e));
+      this.addEventListener('circle-toggle', () => this.refresh());
+      // The instrument surface has no browser context menu (long-press on Android opens one).
+      this.addEventListener('contextmenu', (e) => e.preventDefault());
+      // A keyboard move ends when focus leaves the moving circle (Tab, or a click elsewhere).
+      this.addEventListener('focusout', () => setTimeout(() => {
+        if (this.#moving && document.activeElement !== this.#moving) this.#endMove('drop', 'keyboard');
+      }));
+    }
+
+    connectedCallback() {
+      // The live region sits next to the tree, not inside it: a tree may hold only tree items and groups.
+      if (!this.#status.isConnected) {
+        this.#status.setAttribute('role', 'status');
+        this.#status.style.cssText = 'position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap';
+        this.after(this.#status);
+      }
+      document.addEventListener('keydown', this.#onDocumentKey, true);
+      this.#observer.observe(this, { childList: true, subtree: true, attributes: true, attributeFilter: ['voice', 'ratio', 'beats'] });
+      this.#resize.observe(this);
+      this.refresh();
+      // Turn on transitions only after the first layout, so circles do not fly in on load.
+      requestAnimationFrame(() => requestAnimationFrame(() => this.#state('ready', true)));
+    }
+    disconnectedCallback() {
+      document.removeEventListener('keydown', this.#onDocumentKey, true);
+      this.#observer.disconnect();
+      this.#resize.disconnect();
+      this.#status.remove();
+    }
+    attributeChangedCallback() {
+      setAria(this, this.#internals, 'ariaLabel', this.getAttribute('label') || 'Instrument');
+    }
+
+    get items() { return [...this.children].filter(isItem); }
+    get zoom() { return this.#cam.zoom; }
+    get camera() { return { ...this.#cam }; } // zoom, and the view centre (cx, cy) in world units
+    get tempo() {
+      const bpm = Number.parseFloat(this.getAttribute('tempo'));
+      return bpm >= 20 && bpm <= 300 ? bpm : 72;
+    }
+    get framed() { return this.#framed ?? this.items[0] ?? null; }
+    get mostPointers() { return this.#mostPointers; }
+    get mode() { return this.#mode; }
+    get active() { return this.#active; }
+    get moving() { return this.#moving; }
+
+    // Puts focus back on a circle without making a new focus intent (after a DOM move).
+    restoreFocus(item) {
+      this.#focusing = true;
+      item.focus({ preventScroll: true });
+      this.#focusing = false;
+    }
+
+    // ---------- Intents ----------
+    intent(type, source, detail = {}) {
+      const target = detail.target ?? null;
+      switch (type) {
+        case 'focus':
+          this.#setActive(target);
+          // keepFocus: an edit from the toolbar selects the circle but leaves focus in the toolbar.
+          if (!detail.keepFocus || this.contains(document.activeElement)) {
+            this.#focusing = true;
+            target.focus({ preventScroll: true });
+            this.#focusing = false;
+          }
+          // Keyboard and screen-reader focus moves the camera. A tap or click does not:
+          // the circle under the finger must stay where it is.
+          if (detail.camera) this.#follow(target);
+          break;
+        case 'zoom':
+          if (detail.to === 'all') this.#hold(null);
+          else this.#hold(detail.to);
+          break;
+        case 'mode':
+          this.#setMode(detail.to, source);
+          break;
+        case 'strike': // the sound engine plays it
+        case 'play':   // the transport starts or stops, and sets detail.playing
+          break;
+        // add, remove, move, pitch, beats, voice and undo: the editor applies them, and sets detail.result.
+      }
+      this.dispatchEvent(new CustomEvent('circle-intent', {
+        bubbles: true,
+        detail: { type, source, ...detail, name: target?.accessibleName ?? null, framed: this.framed?.accessibleName ?? null },
+      }));
+      // After a move, the camera follows the circle to its new ring.
+      if (type === 'move' && detail.into && target?.isConnected && this.contains(document.activeElement)) this.#follow(target);
+    }
+
+    // ---------- Modes ----------
+    #setMode(to, source) {
+      if (to !== 'edit' && to !== 'play') return;
+      if (this.#mode === to) return;
+      if (this.#moving) this.#endMove('drop', source);
+      this.#mode = to;
+      this.#state('editing', to === 'edit');
+      this.#markSelected();
+      this.announce(to === 'edit' ? 'Edit mode' : 'Play mode');
+    }
+    #markSelected() {
+      for (const item of this.querySelectorAll('circle-cycle, circle-note')) {
+        item.setState('selected', this.#mode === 'edit' && item === this.#active);
+      }
+    }
+    // Single keys that edit work only in Edit mode. In Play mode they say how to get there.
+    #editing() {
+      if (this.#mode === 'edit') return true;
+      this.announce('Press E for Edit mode first.');
+      return false;
+    }
+
+    // ---------- Keyboard move: M, arrows, Enter or Escape ----------
+    startMove(item, source) {
+      if (!this.#owns(item)) return;
+      if (isRootItem(item)) { this.announce('The root cycle cannot move.'); return; }
+      if (this.#moving) this.#endMove('drop', source);
+      this.#moving = item;
+      item.setState('moving', true);
+      this.intent('move', source, { target: item, phase: 'start' });
+      this.restoreFocus(item);
+      this.announce(`Moving ${shortName(item)}. Up and Down arrows move it around the ring. Left moves it out of its cycle, Right moves it into the next cycle. You can also tap a cycle. Enter drops it, Escape cancels.`);
+      this.dispatchEvent(new Event('circle-moving'));
+    }
+    #endMove(how, source) {
+      const item = this.#moving;
+      if (!item) return;
+      this.#moving = null;
+      item.setState('moving', false);
+      this.intent('move', source, { target: item, phase: how });
+      this.dispatchEvent(new Event('circle-moving'));
+    }
+    #moveKey(e) {
+      const item = this.#moving;
+      const parent = item.parentElement;
+      const ring = parent.items, n = ring.length, i = ring.indexOf(item);
+      let into = null, index = 0;
+      switch (e.key) {
+        case 'ArrowDown': into = parent; index = (i + 1) % n; break;
+        case 'ArrowUp': into = parent; index = (i - 1 + n) % n; break;
+        case 'Home': into = parent; index = 0; break;
+        case 'End': into = parent; index = n - 1; break;
+        case 'ArrowLeft': {
+          const outer = parent.parentElement;
+          if (outer instanceof CircleCycle && canPlace(item, outer)) { into = outer; index = outer.items.indexOf(parent) + 1; }
+          else this.announce(outer instanceof CircleCycle ? 'It cannot go out there.' : 'It is already in the root cycle.');
+          break;
+        }
+        case 'ArrowRight': {
+          const after = [...ring.slice(i + 1), ...ring.slice(0, i)];
+          const next = after.find((c) => canPlace(item, c));
+          if (next) { into = next; index = next.items.length; }
+          else this.announce('There is no cycle to move into on this ring.');
+          break;
+        }
+        case 'Enter': case ' ': case 'm': case 'M': this.#endMove('drop', 'keyboard'); break;
+        case 'Escape': this.#endMove('cancel', 'keyboard'); break;
+        case 'Tab': this.#endMove('drop', 'keyboard'); return;
+        default: return;
+      }
+      e.preventDefault();
+      if (into && !(into === parent && index === i)) this.intent('move', 'keyboard', { target: item, into, index, phase: 'step' });
+    }
+
+    showAll(source = 'button') { this.intent('zoom', source, { to: 'all' }); }
+
+    // ---------- Keyboard ----------
+    // Keys follow the APG tree pattern, with one change for the ring: Down and Up
+    // move between siblings and wrap around. Single keys work only inside the tree (WCAG 2.1.4).
+    #onKeydown(e) {
+      const item = e.target;
+      if (!this.#owns(item) || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (this.#moving) { this.#moveKey(e); return; }
+      const parent = item.parentElement instanceof CircleCycle ? item.parentElement : null;
+      const ring = parent ? parent.items : this.items;
+      const i = ring.indexOf(item);
+      const isCycle = item instanceof CircleCycle && item.items.length > 0;
+      let target = null;
+      switch (e.key) {
+        case 'ArrowDown': target = ring[(i + 1) % ring.length]; break;
+        case 'ArrowUp': target = ring[(i - 1 + ring.length) % ring.length]; break;
+        case 'Home': target = ring[0]; break;
+        case 'End': target = ring.at(-1); break;
+        case 'ArrowRight':
+          if (isCycle && !item.expanded) item.expanded = true;
+          else if (isCycle) target = item.items[0];
+          break;
+        case 'ArrowLeft':
+          if (isCycle && item.expanded) item.expanded = false;
+          else target = parent;
+          break;
+        case '*': {
+          const closed = ring.filter((c) => c instanceof CircleCycle && c.items.length && !c.expanded);
+          for (const c of closed) c.expanded = true;
+          this.announce(closed.length ? `Expanded ${plural(closed.length, 'cycle')}` : 'No collapsed cycles on this ring');
+          break;
+        }
+        case 'Escape': this.showAll('keyboard'); break;
+        case 'p':
+        case 'P':
+          if (!e.repeat) this.intent('play', 'keyboard');
+          break;
+        case 'e':
+        case 'E':
+          if (!e.repeat) this.intent('mode', 'keyboard', { to: this.#mode === 'edit' ? 'play' : 'edit' });
+          break;
+        case 'a':
+        case 'A':
+          if (this.#editing()) this.intent('add', 'keyboard', { target: item });
+          break;
+        case 'Delete':
+        case 'Backspace':
+          if (this.#editing()) this.intent('remove', 'keyboard', { target: item });
+          break;
+        case 'm':
+        case 'M':
+          if (this.#editing()) this.startMove(item, 'keyboard');
+          break;
+        case '+':
+        case '=':
+          if (this.#editing()) this.intent('pitch', 'keyboard', { target: item, step: 1 });
+          break;
+        case '-':
+        case '_':
+          if (this.#editing()) this.intent('pitch', 'keyboard', { target: item, step: -1 });
+          break;
+        case 'Enter':
+        case ' ':
+          if (!e.repeat) this.intent('strike', 'keyboard', { target: item, position: 0, eventTime: e.timeStamp });
+          break;
+        default: return;
+      }
+      e.preventDefault();
+      if (target && target !== item) this.intent('focus', 'keyboard', { target, camera: true });
+    }
+
+    // ---------- Pointer: touch, pen, mouse and trackpad clicks ----------
+    // The deepest circle under the point that is at least 24 px across (44 px for touch and
+    // coarse pointers, WCAG 2.5.8). Smaller circles resolve to their parent.
+    #resolveTarget(e, start) {
+      const min = e.pointerType === 'touch' || coarsePointer.matches ? 44 : 24;
+      let el = start;
+      while (isItem(el) && this.#owns(el)) {
+        const c = screenCircle(el);
+        if (c.r * 2 >= min && inside(c, e.clientX, e.clientY)) return el;
+        el = el.parentElement;
+      }
+      return null;
+    }
+
+    #onPointerDown(e) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      this.#lastPointer = performance.now();
+      // No browser focus on press (the instrument sets it) and no text selection.
+      e.preventDefault();
+      const target = this.#resolveTarget(e, e.target);
+      const framed = this.framed;
+      // You play what is in the frame. A press outside the framed circle steers the camera,
+      // and so does any finger added while a camera finger is down.
+      const cameraDown = [...this.#pointers.values()].some((p) => p.camera);
+      const camera = cameraDown || !target || !(framed === target || framed?.contains(target));
+      this.#pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, camera });
+      this.#mostPointers = Math.max(this.#mostPointers, this.#pointers.size);
+      if (camera) {
+        this.setPointerCapture(e.pointerId);
+        this.#startPinch();
+        return;
+      }
+      if (this.#mode === 'edit') { this.#editDown(e, target); return; }
+      const c = screenCircle(target);
+      const position = Math.min(1, Math.hypot(e.clientX - c.x, e.clientY - c.y) / c.r);
+      this.intent('strike', e.pointerType || 'mouse', { target, position: +position.toFixed(2), eventTime: e.timeStamp });
+      if (e.isPrimary) this.intent('focus', e.pointerType || 'mouse', { target, camera: false });
+    }
+
+    #onPointerMove(e) {
+      const p = this.#pointers.get(e.pointerId);
+      if (!p) return;
+      p.x = e.clientX; p.y = e.clientY;
+      if (p.edit) { this.#editMove(p, e); return; }
+      if (this.#pinch) this.#previewPinch();
+    }
+
+    #onPointerUp(e) {
+      const p = this.#pointers.get(e.pointerId);
+      if (!p) return;
+      this.#pointers.delete(e.pointerId);
+      if (p.edit) { this.#editUp(p, e.type === 'pointercancel'); return; }
+      if (!p.camera) return;
+      if (this.#pinch) {
+        this.#endPinch(e.type === 'pointercancel');
+      } else if (e.type === 'pointerup' && Math.hypot(p.x - p.x0, p.y - p.y0) < 10 && this.#framed) {
+        // A tap outside the framed cycle zooms out one level: the single-tap way to pinch out.
+        this.intent('zoom', e.pointerType || 'mouse', { to: this.#parentFrame() });
+      }
+    }
+
+    // ---------- Pointer in Edit mode ----------
+    // Tap: select a circle; tap the empty space of the selected cycle: add a circle there.
+    // Drag (mouse) or long-press and drag (touch): move. Fast flick (touch): remove.
+    // Two fingers on a circle: pinch to change its pitch (bigger is lower).
+    #editDown(e, target) {
+      const p = this.#pointers.get(e.pointerId);
+      Object.assign(p, { id: e.pointerId, edit: true, target, phase: 'pending', type: e.pointerType || 'mouse', samples: [[e.timeStamp, e.clientX, e.clientY]] });
+      this.setPointerCapture(e.pointerId);
+      const others = [...this.#pointers.values()].filter((q) => q !== p && q.edit);
+      if (others.length === 1 && others[0].phase === 'pending' && p.type !== 'mouse' && !this.#moving) {
+        const first = others[0];
+        clearTimeout(first.timer);
+        if (isRootItem(first.target)) { p.phase = 'none'; return; }
+        first.phase = p.phase = 'pitch';
+        this.#pitchPinch = { item: first.target, d0: Math.max(1, Math.hypot(first.x - p.x, first.y - p.y)), steps: 0, pointers: [first, p] };
+        this.intent('pitch', p.type, { target: first.target, phase: 'start' });
+        return;
+      }
+      if (others.length) { p.phase = 'none'; return; }
+      if (p.type !== 'mouse') p.timer = setTimeout(() => { if (p.phase === 'pending') this.#startDrag(p); }, LONG_PRESS_MS);
+    }
+
+    #editMove(p, e) {
+      p.samples.push([e.timeStamp, p.x, p.y]);
+      while (p.samples.length > 2 && e.timeStamp - p.samples[0][0] > 100) p.samples.shift();
+      if (p.phase === 'pitch') { this.#previewPitchPinch(); return; }
+      const dist = Math.hypot(p.x - p.x0, p.y - p.y0);
+      if (p.phase === 'pending' && dist > (p.type === 'mouse' ? 6 : 10)) {
+        clearTimeout(p.timer);
+        if (this.#moving || isRootItem(p.target)) p.phase = 'none';
+        else if (p.type === 'mouse') this.#startDrag(p);
+        else { p.phase = 'swipe'; p.target.setState('dragging', true); }
+      }
+      if (p.phase === 'drag') this.#updateDrag(p);
+      else if (p.phase === 'swipe') {
+        const z = this.#cam.zoom;
+        p.target.style.translate = `${(p.x - p.x0) / z}px ${(p.y - p.y0) / z}px`;
+        p.target.style.setProperty('--drag-opacity', String(Math.max(0.25, 1 - dist / 240)));
+      }
+    }
+
+    #startDrag(p) {
+      if (isRootItem(p.target)) { p.phase = 'none'; return; }
+      p.phase = 'drag';
+      p.target.setState('dragging', true);
+      navigator.vibrate?.(10);
+      this.#updateDrag(p);
+    }
+    #updateDrag(p) {
+      const z = this.#cam.zoom;
+      p.target.style.translate = `${(p.x - p.x0) / z}px ${(p.y - p.y0) / z}px`;
+      const into = this.#dropTarget(p.target, p.x, p.y);
+      if (into !== this.#dropOver) {
+        this.#dropOver?.setState('drop-target', false);
+        into?.setState('drop-target', true);
+        this.#dropOver = into;
+      }
+    }
+    // The deepest cycle under the point that can take the circle.
+    #dropTarget(item, x, y) {
+      let best = null, bestDepth = 0;
+      for (const c of this.querySelectorAll('circle-cycle')) {
+        if (!canPlace(item, c) || !inside(screenCircle(c), x, y)) continue;
+        const d = depthOf(c);
+        if (d > bestDepth) { best = c; bestDepth = d; }
+      }
+      return best;
+    }
+    #clearDrag(item) {
+      item.setState('dragging', false);
+      item.style.removeProperty('translate');
+      item.style.removeProperty('--drag-opacity');
+      this.#dropOver?.setState('drop-target', false);
+      this.#dropOver = null;
+    }
+
+    #editUp(p, cancelled) {
+      clearTimeout(p.timer);
+      const item = p.target;
+      switch (p.phase) {
+        case 'pending':
+          if (!cancelled) this.#editTap(p);
+          break;
+        case 'drag': {
+          const into = this.#dropOver;
+          this.#clearDrag(item);
+          if (!cancelled && into) this.intent('move', p.type, { target: item, into, index: angleIndex(into, p.x, p.y, item) });
+          else if (!cancelled) this.announce('Not moved: drop it inside a cycle.');
+          break;
+        }
+        case 'swipe': {
+          const [t0, x0, y0] = p.samples[0], [t1, x1, y1] = p.samples.at(-1);
+          const speed = Math.hypot(x1 - x0, y1 - y0) / Math.max(1, t1 - t0); // px per ms
+          const dist = Math.hypot(p.x - p.x0, p.y - p.y0);
+          this.#clearDrag(item);
+          if (!cancelled && speed > 0.6 && dist > 48) this.intent('remove', p.type, { target: item, gesture: 'flick' });
+          break;
+        }
+        case 'pitch': {
+          const pinch = this.#pitchPinch;
+          this.#pitchPinch = null;
+          for (const q of pinch?.pointers ?? []) if (q !== p) q.phase = 'none';
+          if (pinch) this.intent('pitch', p.type, { target: pinch.item, phase: cancelled ? 'cancel' : 'end' });
+          break;
+        }
+      }
+    }
+
+    #editTap(p) {
+      const { x, y, type } = p;
+      if (this.#moving) {
+        // Tap to place the circle that is moving.
+        const item = this.#moving;
+        const into = this.#dropTarget(item, x, y);
+        if (into) {
+          this.intent('move', type, { target: item, into, index: angleIndex(into, x, y, item), phase: 'step' });
+          this.#endMove('drop', type);
+        } else this.announce('It cannot go there. Tap a cycle.');
+        return;
+      }
+      const target = p.target;
+      if (target === this.#active && target instanceof CircleCycle) {
+        if (!target.items.some((k) => inside(screenCircle(k), x, y))) this.intent('add', type, { target, index: angleIndex(target, x, y) });
+        return;
+      }
+      if (target === this.#active) { this.intent('strike', type, { target, position: 0, eventTime: performance.now() }); return; }
+      this.intent('focus', type, { target, camera: true });
+    }
+
+    #previewPitchPinch() {
+      const pinch = this.#pitchPinch;
+      if (!pinch) return;
+      const [a, b] = pinch.pointers;
+      const scale = Math.hypot(a.x - b.x, a.y - b.y) / pinch.d0;
+      // One pitch step for each 18% of size; spreading the fingers makes the circle bigger, so lower.
+      const steps = -Math.round(Math.log(scale) / Math.log(1.18));
+      while (pinch.steps !== steps) {
+        const step = steps > pinch.steps ? 1 : -1;
+        pinch.steps += step;
+        this.intent('pitch', a.type, { target: pinch.item, step, phase: 'step' });
+      }
+    }
+
+    // Two camera fingers: the view follows them while they move, and on release it snaps
+    // one level in (to the cycle under the fingers) or one level out.
+    #startPinch() {
+      const pts = [...this.#pointers.values()].filter((p) => p.camera);
+      if (pts.length !== 2) { this.#pinch = null; return; }
+      const [a, b] = pts;
+      const x0 = (a.x + b.x) / 2, y0 = (a.y + b.y) / 2;
+      this.#pinch = { d0: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), x0, y0, scale: 1 };
+      this.#state('gesturing', true);
+    }
+
+    #previewPinch() {
+      const pts = [...this.#pointers.values()].filter((p) => p.camera);
+      if (pts.length < 2) return;
+      const [a, b] = pts;
+      const scale = Math.hypot(a.x - b.x, a.y - b.y) / this.#pinch.d0;
+      this.#pinch.scale = scale;
+      const x = (a.x + b.x) / 2, y = (a.y + b.y) / 2;
+      // Keep the world point under the first centroid under the current centroid.
+      const o = this.#worldOrigin(), S = this.#side || 1;
+      const { zoom: z0, cx, cy } = this.#cam;
+      const z = Math.min(16, Math.max(0.5, z0 * scale));
+      const ux = ((this.#pinch.x0 - o.x) / S - (0.5 - z0 * cx)) / z0;
+      const uy = ((this.#pinch.y0 - o.y) / S - (0.5 - z0 * cy)) / z0;
+      this.#applyTransform(z, (x - o.x) / S - z * ux, (y - o.y) / S - z * uy);
+    }
+
+    #endPinch(cancelled) {
+      const { scale } = this.#pinch;
+      this.#pinch = null;
+      // Zoom in to the cycle that the pinch brought nearest to the middle of the view.
+      const view = this.getBoundingClientRect();
+      const into = scale > 1.25 ? this.#childFrameAt(view.left + view.width / 2, view.top + view.height / 2, true) : null;
+      this.#state('gesturing', false);
+      if (!cancelled && scale > 1.25 && into) this.intent('zoom', 'touch', { to: into });
+      else if (!cancelled && scale < 0.8 && this.#framed) this.intent('zoom', 'touch', { to: this.#parentFrame() });
+      else this.#applyCamera(); // Snap back.
+    }
+
+    // ---------- Trackpad pinch (ctrl + wheel) ----------
+    #onWheel(e) {
+      if (!e.ctrlKey) return; // Plain scrolling stays with the page: the view always shows a whole cycle.
+      e.preventDefault();     // Stop the browser's page zoom.
+      const now = performance.now();
+      this.#wheel.last = now;
+      if (now < this.#wheel.cooldown) return;
+      if (now - this.#wheel.lastEvent > 250) this.#wheel.sum = 0;
+      this.#wheel.lastEvent = now;
+      this.#wheel.sum += -e.deltaY * (e.deltaMode === 1 ? 16 : 1);
+      if (Math.abs(this.#wheel.sum) < 40) return;
+      this.#stepZoom(this.#wheel.sum > 0, e.clientX, e.clientY, 'trackpad');
+      this.#wheel.sum = 0;
+      this.#wheel.cooldown = now + 400;
+    }
+
+    #onGestureChange(e) {
+      e.preventDefault();
+      if (performance.now() - this.#wheel.last < 300 || this.#pointers.size || this.#gesture.stepped) return;
+      if (e.scale > 1.25 || e.scale < 0.8) {
+        this.#gesture.stepped = true;
+        this.#stepZoom(e.scale > 1, e.clientX, e.clientY, 'trackpad');
+      }
+    }
+
+    #stepZoom(zoomIn, x, y, source) {
+      if (zoomIn) {
+        const into = this.#childFrameAt(x, y);
+        if (into) this.intent('zoom', source, { to: into });
+      } else if (this.#framed) {
+        this.intent('zoom', source, { to: this.#parentFrame() });
+      }
+    }
+
+    // The child cycle of the framed circle at a screen point. With nearest, the child cycle
+    // closest to the point when none is under it.
+    #childFrameAt(x, y, nearest = false) {
+      const framed = this.framed;
+      if (!(framed instanceof CircleCycle)) return null;
+      const cycles = framed.items.filter((c) => c instanceof CircleCycle && c.items.length);
+      const gap = (c) => { const sc = screenCircle(c); return Math.hypot(x - sc.x, y - sc.y) - sc.r; };
+      const under = cycles.find((c) => gap(c) <= 0);
+      if (under || !nearest) return under ?? null;
+      return cycles.sort((a, b) => gap(a) - gap(b))[0] ?? null;
+    }
+    #parentFrame() {
+      const parent = this.#framed?.parentElement;
+      return parent instanceof CircleCycle && parent.parentElement instanceof CircleCycle ? parent : 'all';
+    }
+
+    // ---------- Assistive tech and Tab ----------
+    // A click with no press or key just before it comes from assistive tech
+    // (VoiceOver or TalkBack double-tap, Voice Control): it strikes the centre.
+    #onClick(e) {
+      const now = performance.now();
+      if (!this.#owns(e.target) || now - this.#lastPointer < POINTER_MEMORY_MS || now - this.#lastKey < POINTER_MEMORY_MS) return;
+      if (this.#mode === 'edit') {
+        // Edit mode: a screen-reader double-tap selects the circle and opens its edit tools.
+        this.intent('focus', 'assistive tech', { target: e.target, camera: true });
+        this.dispatchEvent(new Event('circle-open-tools'));
+        return;
+      }
+      this.intent('strike', 'assistive tech', { target: e.target, position: 0, eventTime: e.timeStamp });
+      if (document.activeElement !== e.target) this.intent('focus', 'assistive tech', { target: e.target, camera: true });
+    }
+
+    // Focus that the instrument did not set: Tab from outside, or a screen-reader cursor.
+    #onFocusIn(e) {
+      if (this.#focusing || !this.#owns(e.target)) return;
+      const now = performance.now();
+      if (now - this.#lastPointer < POINTER_MEMORY_MS) { this.#setActive(e.target); return; }
+      const source = now - this.#lastKey < POINTER_MEMORY_MS ? 'keyboard' : 'assistive tech';
+      this.intent('focus', source, { target: e.target, camera: true });
+    }
+
+    // ---------- Camera ----------
+    #state(name, on) {
+      try { on ? this.#internals.states.add(name) : this.#internals.states.delete(name); } catch { /* no custom states */ }
+    }
+
+    // Show all, or a zoom gesture: frame this cycle (or all) and keep the camera there
+    // until focus moves to a different ring.
+    #hold(cycle) {
+      this.#holdRing = this.#cameraItem?.parentElement ?? null;
+      this.#frame(cycle === 'all' ? null : cycle);
+    }
+
+    #follow(item) {
+      this.#cameraItem = item;
+      if (this.#holdRing !== undefined) {
+        if (item.parentElement === this.#holdRing) return;
+        this.#holdRing = undefined;
+      }
+      this.#frame(this.#chooseFrame(item));
+    }
+
+    #updateCamera() {
+      if (this.#cameraItem && !this.contains(this.#cameraItem)) this.#cameraItem = this.#active;
+      if (this.#framed && !this.contains(this.#framed)) this.#framed = null;
+      if (this.#cameraItem && this.#holdRing === undefined) this.#frame(this.#chooseFrame(this.#cameraItem));
+      else this.#frame(this.#framed);
+    }
+
+    // The outermost cycle, from the root down, in which the focused circle is at least
+    // MIN_PX across on screen. With a large screen this is the root: no zoom at all.
+    #chooseFrame(item) {
+      const MIN_PX = 72;
+      const chain = [];
+      for (let c = item.parentElement; c instanceof CircleCycle; c = c.parentElement) chain.unshift(c);
+      if (!chain.length || !this.#side) return null;
+      const r = worldGeometry(item).r;
+      return chain.find((c) => (r / worldGeometry(c).r) * this.#side >= MIN_PX) ?? chain.at(-1);
+    }
+
+    // Fills the world with the given cycle (null or the root: the whole instrument).
+    #frame(cycle) {
+      const isRoot = !cycle || !(cycle.parentElement instanceof CircleCycle);
+      this.#framed = isRoot ? null : cycle;
+      const g = isRoot ? { cx: 0.5, cy: 0.5, r: 0.5 } : worldGeometry(cycle);
+      this.#cam = { zoom: 0.5 / g.r, cx: g.cx, cy: g.cy };
+      this.#applyCamera();
+    }
+    #applyCamera() {
+      const { zoom, cx, cy } = this.#cam;
+      this.#applyTransform(zoom, 0.5 - zoom * cx, 0.5 - zoom * cy);
+    }
+    // tx and ty are fractions of the world size.
+    #applyTransform(zoom, tx, ty) {
+      this.#world.style.setProperty('--zoom', zoom.toFixed(4));
+      this.#world.style.setProperty('--tx', `${(100 * tx).toFixed(3)}%`);
+      this.#world.style.setProperty('--ty', `${(100 * ty).toFixed(3)}%`);
+      this.dispatchEvent(new Event('circle-camera'));
+    }
+    #worldOrigin() {
+      const r = this.getBoundingClientRect();
+      return { x: r.left + this.#world.offsetLeft, y: r.top + this.#world.offsetTop };
+    }
+
+    // ---------- Tree ----------
+    // Recomputes levels, positions in set, names, ring layout and the roving tab stop.
+    // Runs on connect, after every change to the score and after expand or collapse.
+    refresh() {
+      if (!this.getAttribute('label')) this.attributeChangedCallback();
+      const tops = this.items;
+      const visible = new Set();
+      const walk = (item, level, parent, index, count, shown) => {
+        if (shown) visible.add(item);
+        item.aria('ariaLevel', String(level));
+        item.aria('ariaPosInSet', String(index + 1));
+        item.aria('ariaSetSize', String(count));
+        item.accessibleName = nameOf(item, parent, index, count);
+        item.aria('ariaLabel', item.accessibleName);
+        if (item instanceof CircleCycle) {
+          const kids = item.items;
+          item.aria('ariaExpanded', kids.length ? String(item.expanded) : null);
+          layoutRing(kids);
+          kids.forEach((kid, i) => walk(kid, level + 1, item, i, kids.length, shown && item.expanded));
+        }
+      };
+      tops.forEach((item, i) => walk(item, 1, null, i, tops.length, true));
+
+      // Roving tab stop: one circle has tabindex 0, the others -1.
+      const previous = this.#active;
+      // A removed element loses focus to the body before this runs.
+      const hadFocus = previous != null && (previous === document.activeElement ||
+        (!this.contains(previous) && document.activeElement === document.body));
+      let active = previous?.isConnected && this.contains(previous) ? previous : tops[0] ?? null;
+      while (active && !visible.has(active)) active = active.parentElement;
+      for (const item of this.querySelectorAll('circle-cycle, circle-note')) setTabStop(item, item === active);
+      this.#active = active;
+      // If the focused circle was hidden or removed, focus goes to the nearest visible cycle.
+      if (hadFocus && active && active !== previous) {
+        this.#focusing = true;
+        active.focus();
+        this.#focusing = false;
+      }
+      this.#markSelected();
+      this.#updateCamera();
+    }
+
+    // delay: a short delay lets the same message be spoken again, and keeps it after the focus speech.
+    announce(text, delay = 150) {
+      clearTimeout(this.#announceTimer);
+      this.#status.textContent = '';
+      this.#announceTimer = setTimeout(() => { this.#status.textContent = text; }, delay);
+    }
+
+    #owns(node) { return isItem(node) && node.closest('circle-instrument') === this; }
+
+    #setActive(item) {
+      if (this.#active === item) return;
+      if (this.#active) setTabStop(this.#active, false);
+      setTabStop(item, true);
+      this.#active = item;
+      this.#markSelected();
+    }
+  }
+
+  customElements.define('circle-note', CircleNote);
+  customElements.define('circle-cycle', CircleCycle);
+  customElements.define('circle-instrument', CircleInstrument);
+
+  // ---------- Readout: the focused circle's name, for sighted keyboard users ----------
+  const instrument = document.querySelector('circle-instrument');
+  const readout = document.getElementById('readout');
+  function showFocus() {
+    if (instrument.moving) {
+      readout.textContent = `Moving: ${instrument.moving.accessibleName}. Arrows move it, Enter drops it, Escape cancels.`;
+      return;
+    }
+    const editing = instrument.mode === 'edit';
+    const item = editing ? instrument.active : document.activeElement;
+    if (!isItem(item) || !instrument.contains(item) || (!editing && item !== document.activeElement)) { readout.textContent = editing ? 'Edit mode' : ''; return; }
+    const collapsed = item instanceof CircleCycle && item.items.length && !item.expanded;
+    readout.textContent = `${editing ? 'Selected' : 'Focus'}: ${item.accessibleName}${collapsed ? ' (collapsed)' : ''}`;
+  }
+  instrument.addEventListener('focusin', showFocus);
+  instrument.addEventListener('focusout', () => queueMicrotask(showFocus));
+  instrument.addEventListener('circle-toggle', showFocus);
+  instrument.addEventListener('circle-moving', showFocus);
+  instrument.addEventListener('circle-intent', () => queueMicrotask(showFocus));
+  // ---------- Controls panel ----------
+  const controls = document.getElementById('controls');
+  const controlsButton = document.getElementById('controls-button');
+  if (!('popover' in HTMLElement.prototype)) {
+    // No Popover API: show the controls in the corner all the time.
+    controls.removeAttribute('popover');
+    controlsButton.hidden = true;
+  }
+  const closeControls = () => { if (controls.matches(':popover-open')) controls.hidePopover(); };
+  document.getElementById('show-all').addEventListener('click', () => {
+    closeControls(); // focus goes back to the Controls button
+    instrument.showAll('button');
+  });
+  // Help opens from inside the panel. The modal dialog closes the panel, so on close
+  // the browser cannot put focus back on Help: put it on the Controls button.
+  for (const dialog of [document.getElementById('help'), document.getElementById('settings')]) {
+    dialog.addEventListener('close', () => {
+      const lost = document.activeElement === document.body || !document.activeElement.checkVisibility();
+      if (lost && !controlsButton.hidden) controlsButton.focus();
+    });
+  }
+
+  // ---------- Reduced motion: the system setting, unless Settings overrides it ----------
+  // The CSS reads the same switch (--motion). Scripts ask reduceMotion.matches and listen for 'change'.
+  const reduceMotion = new (class extends EventTarget {
+    #query = matchMedia('(prefers-reduced-motion: reduce)');
+    constructor() {
+      super();
+      this.#query.addEventListener('change', () => this.dispatchEvent(new Event('change')));
+    }
+    get system() { return this.#query.matches; }
+    get setting() { return document.documentElement.dataset.motion ?? 'system'; }
+    get matches() { return this.setting === 'system' ? this.#query.matches : this.setting === 'reduce'; }
+    set(value) {
+      if (value === 'reduce' || value === 'full') document.documentElement.dataset.motion = value;
+      else delete document.documentElement.dataset.motion;
+      try { value === 'system' ? localStorage.removeItem('circle-motion') : localStorage.setItem('circle-motion', value); } catch { /* not kept */ }
+      this.dispatchEvent(new Event('change'));
+    }
+  })();
+
+  // ---------- Sound ----------
+  // One AudioContext, made by the Start sound button. A strike starts a voice at
+  // currentTime, in the same task as the input event: no scheduler, no await.
+  // Master chain: volume, then a soft clipper. A DynamicsCompressorNode delays the
+  // signal by 6 ms (measured in Chrome 158); a WaveShaperNode adds no delay.
+  const sound = (() => {
+    const BASE_HZ = 110; // the root cycle's pitch; every child multiplies it by its ratio
+    const MAX_VOICES = 24;
+    // Each voice is a set of sine partials: [ratio to the pitch, level, decay in s, attack in s].
+    // Drum: circular membrane modes, short. Bell: the hum, prime, minor third (tierce), fifth,
+    // nominal and upper partials of a church bell, long. Gong: inharmonic partials whose upper
+    // partials swell in slowly, with a slow beat on the fundamental, longest.
+    const SPECS = {
+      drum: { level: 1 / 3, partials: [[1, 1, 0.9, 0], [1.59, 0.7, 0.5, 0], [2.14, 0.5, 0.35, 0], [2.30, 0.4, 0.26, 0], [2.65, 0.32, 0.21, 0], [2.92, 0.25, 0.18, 0]] },
+      bell: { level: 1 / 4.5, partials: [[0.5, 0.35, 4, 0], [1, 0.6, 3.2, 0], [1.183, 0.45, 2.6, 0], [1.506, 0.3, 2, 0], [2, 0.8, 2.4, 0], [2.514, 0.3, 1.4, 0], [2.662, 0.2, 1.1, 0], [3.011, 0.18, 0.9, 0]] },
+      gong: { level: 1 / 5, beat: 0.6, partials: [[1, 1, 5, 0.02], [1.48, 0.55, 3.5, 0.08], [1.98, 0.45, 3, 0.14], [2.44, 0.35, 2.5, 0.2], [2.9, 0.28, 2, 0.26], [3.6, 0.2, 1.6, 0.32], [4.4, 0.15, 1.2, 0.38]] },
+    };
+    // Cycle buses follow the camera: the framed cycle and the cycles in it are dry and bright,
+    // the cycles around it are quieter, darker and further away in the reverb.
+    const MIX = {
+      focus: { gain: 1, cutoff: 16000, send: 0.12 },
+      around: { gain: 0.7, cutoff: 3000, send: 0.35 },
+      away: { gain: 0.45, cutoff: 1500, send: 0.5 },
+    };
+    const buses = new Map(); // cycle -> { filter, dry, send }
+    const button = document.getElementById('sound-button');
+    const volume = document.getElementById('volume');
+    const voices = [];
+    let ctx = null, master = null, reverb = null, wanted = false, lastReminder = -Infinity;
+
+    // Unity gain up to 0.6, then a tanh knee that never passes 1. Input range is ±4.
+    function softClipCurve() {
+      const n = 4097, curve = new Float32Array(n), knee = 0.6;
+      for (let i = 0; i < n; i++) {
+        const x = 4 * ((i / (n - 1)) * 2 - 1), a = Math.abs(x);
+        curve[i] = Math.sign(x) * (a < knee ? a : knee + (1 - knee) * Math.tanh((a - knee) / (1 - knee)));
+      }
+      return curve;
+    }
+
+    function create() {
+      // iPhone: without this, the silent switch mutes Web Audio. No-op elsewhere.
+      if ('audioSession' in navigator) { try { navigator.audioSession.type = 'playback'; } catch { /* not allowed */ } }
+      ctx = new AudioContext({ latencyHint: 'interactive' });
+      master = new GainNode(ctx, { gain: volume.value / 100 });
+      const toCurveRange = new GainNode(ctx, { gain: 0.25 }); // ±4 in maps to the curve's ±1
+      const limiter = new WaveShaperNode(ctx, { curve: softClipCurve(), oversample: 'none' });
+      master.connect(toCurveRange).connect(limiter).connect(ctx.destination);
+      // Reverb: a convolver with an impulse response made here (2.4 s of decaying noise), so the
+      // page stays one file. Only the send goes through it: the dry path has no added delay.
+      reverb = new ConvolverNode(ctx, { buffer: impulse(2.4) });
+      reverb.connect(master);
+      ctx.addEventListener('statechange', render);
+      console.log('[sound] AudioContext', { sampleRate: ctx.sampleRate, baseLatency: ctx.baseLatency, outputLatency: ctx.outputLatency });
+    }
+
+    function impulse(seconds) {
+      const length = Math.round(seconds * ctx.sampleRate), buffer = new AudioBuffer({ numberOfChannels: 2, length, sampleRate: ctx.sampleRate });
+      for (let c = 0; c < 2; c++) {
+        const data = buffer.getChannelData(c);
+        for (let i = 0; i < length; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, 3) * 0.5;
+      }
+      return buffer;
+    }
+
+    // The bus of a cycle: low-pass filter, then a dry gain to the master and a send to the reverb.
+    function bus(cycle) {
+      let b = buses.get(cycle);
+      if (!b) {
+        const m = MIX[place(cycle)];
+        const filter = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: m.cutoff, Q: 0.5 });
+        const dry = new GainNode(ctx, { gain: m.gain }), send = new GainNode(ctx, { gain: m.send });
+        filter.connect(dry).connect(master);
+        filter.connect(send).connect(reverb);
+        b = { filter, dry, send };
+        buses.set(cycle, b);
+      }
+      return b;
+    }
+    function place(cycle) {
+      const framed = instrument.framed;
+      if (!framed || cycle === framed || framed.contains(cycle)) return 'focus';
+      return cycle.contains(framed) ? 'around' : 'away';
+    }
+    function updateMix() {
+      if (!ctx) return;
+      const t = ctx.currentTime;
+      for (const [cycle, b] of buses) {
+        if (!instrument.contains(cycle)) {
+          // A removed cycle: let its last notes ring out, then free the bus.
+          buses.delete(cycle);
+          setTimeout(() => { b.filter.disconnect(); b.dry.disconnect(); b.send.disconnect(); }, 6000);
+          continue;
+        }
+        const m = MIX[place(cycle)];
+        b.dry.gain.setTargetAtTime(m.gain, t, 0.15);
+        b.send.gain.setTargetAtTime(m.send, t, 0.15);
+        b.filter.frequency.setTargetAtTime(m.cutoff, t, 0.15);
+      }
+    }
+    // Pan by the circle's place across the view: the edges of the view are 70% left or right.
+    function panOf(item) {
+      const g = worldGeometry(item), cam = instrument.camera;
+      return Math.max(-1, Math.min(1, 2 * cam.zoom * (g.cx - cam.cx))) * 0.7;
+    }
+    // A circle sounds in the bus of the cycle that holds it; the root cycle in its own bus.
+    const ownerOf = (item) => (item.parentElement instanceof CircleCycle ? item.parentElement : item);
+
+    function render() {
+      const running = ctx?.state === 'running';
+      button.textContent = running ? 'Stop sound' : 'Start sound';
+    }
+
+    // A child's pitch is its parent's pitch times its ratio, so the geometry is just intonation.
+    function frequency(item) {
+      let hz = BASE_HZ;
+      for (let el = item; isItem(el); el = el.parentElement) hz *= el.ratio.n / el.ratio.d;
+      return hz;
+    }
+
+    function stealIfFull(t) {
+      while (voices.length >= MAX_VOICES) {
+        const old = voices.shift();
+        old.out.gain.setTargetAtTime(0, t, 0.005);
+        for (const s of old.sources) { try { s.stop(t + 0.03); } catch { /* already stopped */ } }
+      }
+    }
+
+    // One voice: the partials of its spec, each with its own attack and decay, through a panner
+    // into the bus of its cycle. The centre of a circle is round, the edge is brighter.
+    // Every node is disconnected when the voice ends.
+    function play(item, t, edge) {
+      stealIfFull(t);
+      const spec = SPECS[item.voice] ?? SPECS.drum, hz = frequency(item);
+      const out = new GainNode(ctx, { gain: 0.5 });
+      const pan = new StereoPannerNode(ctx, { pan: panOf(item) });
+      out.connect(pan).connect(bus(ownerOf(item)).filter);
+      const sources = [], nodes = [];
+      let last = null, end = 0;
+      const partial = (freq, level, decay, attack) => {
+        const osc = new OscillatorNode(ctx, { frequency: freq });
+        const g = new GainNode(ctx, { gain: 0 });
+        if (attack > 0) { g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(level, t + attack); }
+        else g.gain.setValueAtTime(level, t);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
+        osc.connect(g).connect(out);
+        osc.start(t);
+        osc.stop(t + attack + decay + 0.02);
+        sources.push(osc);
+        nodes.push(g);
+        if (attack + decay > end) { end = attack + decay; last = osc; }
+      };
+      spec.partials.forEach(([ratio, amp, decay, attack], i) => {
+        const weight = i === 0 ? 1 - 0.4 * edge : 0.35 + 0.65 * edge;
+        partial(hz * ratio, amp * weight * spec.level, decay, attack);
+      });
+      // Gong: a second fundamental a little sharp, so the two beat slowly.
+      if (spec.beat) partial(hz + spec.beat, 0.5 * spec.level, spec.partials[0][2], spec.partials[0][3]);
+      const voice = { out, sources, t };
+      voices.push(voice);
+      last.addEventListener('ended', () => {
+        for (const n of [...sources, ...nodes, out, pan]) n.disconnect();
+        const i = voices.indexOf(voice);
+        if (i !== -1) voices.splice(i, 1);
+      }, { once: true });
+    }
+
+    function strike(detail) {
+      if (ctx?.state !== 'running') {
+        // Nothing sounds before Start sound (WCAG 1.4.2). Say so, at most every 5 s.
+        if (!wanted && performance.now() - lastReminder > 5000) {
+          lastReminder = performance.now();
+          instrument.announce('Sound is off. Open Controls and select Start sound.');
+        }
+        return;
+      }
+      play(detail.target, ctx.currentTime, detail.position ?? 0);
+      // Measurement comes after the voice has started.
+      const output = ((ctx.baseLatency ?? 0) + (ctx.outputLatency ?? 0)) * 1000;
+      const inputDelay = detail.eventTime != null ? performance.now() - detail.eventTime : null;
+      detail.audio = { inputDelay, output, partial: typeof ctx.outputLatency !== 'number' };
+    }
+
+    // Call this synchronously in a click or key handler: making and resuming the context needs the user activation.
+    async function ensureRunning() {
+      wanted = true;
+      if (!ctx) create();
+      if (ctx.state !== 'running') await ctx.resume();
+      render();
+      return ctx;
+    }
+
+    // A note from the transport, at audio time t. The centre of the circle: position 0.
+    function playAt(item, t) { play(item, t, 0); }
+    // An edit plays the circle once, so its new pitch is heard. Only when the sound is on.
+    function audition(item) { if (ctx?.state === 'running') play(item, ctx.currentTime, 0.3); }
+
+    // Stop: notes that the scheduler queued but that have not started yet never sound.
+    function cancelQueued() {
+      if (!ctx) return;
+      for (const v of voices.filter((v) => v.t > ctx.currentTime)) {
+        v.out.disconnect();
+        for (const s of v.sources) { try { s.stop(); } catch { /* not started */ } }
+        voices.splice(voices.indexOf(v), 1);
+      }
+    }
+
+    button.addEventListener('click', async () => {
+      if (!(ctx?.state === 'running')) { await ensureRunning(); return; }
+      wanted = false;
+      await ctx.suspend();
+      render();
+    });
+    volume.addEventListener('input', () => {
+      if (master) master.gain.setTargetAtTime(volume.value / 100, ctx.currentTime, 0.02);
+    });
+    // iOS suspends audio in the background and after interruptions. Resume when the page
+    // is back, or on the next tap or key (which gives the user activation that resume needs).
+    const resumeIfWanted = () => { if (wanted && ctx && ctx.state !== 'running' && ctx.state !== 'closed') ctx.resume(); };
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeIfWanted(); });
+    document.addEventListener('pointerup', resumeIfWanted, true);
+    document.addEventListener('keydown', resumeIfWanted, true);
+
+    instrument.addEventListener('circle-intent', (e) => { if (e.detail.type === 'strike') strike(e.detail); });
+    instrument.addEventListener('circle-camera', updateMix);
+    instrument.addEventListener('circle-intent', (e) => { if (e.detail.type !== 'strike') queueMicrotask(updateMix); });
+    return {
+      get buses() { return buses; },
+      place,
+      get context() { return ctx; },
+      get wanted() { return wanted; },
+      get activeVoices() { return voices.length; },
+      frequency, ensureRunning, playAt, cancelQueued, audition,
+    };
+  })();
+  globalThis.circleSound = sound; // for checks in the console
+
+  // ---------- Activity: a circle glows when it sounds ----------
+  // The glow rises at once and fades back along a fast-then-slow curve. It is decorative: the
+  // resting circle alone passes the contrast checks. A live strike glows at once; a note from the
+  // transport glows when it comes out of the speaker. Reduced motion keeps the strike glow (it does
+  // not move), and playback shows the stepped ring instead.
+  const activity = {
+    glow(item, delay = 0) {
+      item.animate({ '--glow': [1, 0] }, { duration: 700, delay, easing: 'cubic-bezier(0.05, 0.7, 0.1, 1)' });
+    },
+  };
+  instrument.addEventListener('circle-intent', (e) => {
+    if (e.detail.type === 'strike' && isItem(e.detail.target)) activity.glow(e.detail.target);
+  });
+
+  // ---------- Transport and playheads ----------
+  // Each cycle loops on its own: its period is `beats` beats at the instrument's tempo, and its
+  // children sound at equal steps around the ring, the first at the top. All cycles start
+  // together, so nested cycles with different `beats` make a polyrhythm. The root cycle also
+  // sounds on its own downbeat.
+  // Lookahead scheduler (web.dev, "A tale of two clocks"): every 25 ms, queue every note due in
+  // the next 120 ms at its exact audio time. Times come from the audio clock only, so the notes
+  // cannot drift. A note that is already late (the page was frozen) is skipped, not played late.
+  // Playheads: one compositor animation per cycle, put back in step with the audio clock
+  // (corrected for output latency) when it is more than 8 ms out. Reduced motion: no sweep;
+  // the circle that sounds gets a ring (:state(lit)), which moves at most every 400 ms in one cycle.
+  const transport = (() => {
+    const LOOKAHEAD = 0.12, TICK_MS = 25, RESYNC_MS = 8, MIN_LIT_MS = 400;
+    const button = document.getElementById('play-button');
+    const label = button.querySelector('.visually-hidden');
+    const reduce = reduceMotion;
+    const cycles = new Map(); // cycle -> { loopStart, index, anim, lit, lastLit }
+    let playing = false, t0 = 0, timer = 0, raf = 0, onScreen = true, lit = [], offset = NaN;
+    const stats = { notes: 0, skipped: 0, minSlack: Infinity, resyncs: 0, litMoves: 0 };
+    const period = (cycle) => (cycle.beats * 60) / instrument.tempo;
+
+    // The audio time that is coming out of the speaker now.
+    function heardNow(ctx) {
+      const ts = ctx.getOutputTimestamp?.();
+      // Chrome and Firefox: the device position. Safari leaves the device delay out of it.
+      if (ts && ts.contextTime > 0 && ts.performanceTime > 0 && ctx.currentTime - ts.contextTime > 0.001) {
+        return ts.contextTime + (performance.now() - ts.performanceTime) / 1000;
+      }
+      return ctx.currentTime - (ctx.baseLatency ?? 0) - (ctx.outputLatency ?? 0);
+    }
+
+    function record(cycle, ctx) {
+      let r = cycles.get(cycle);
+      if (!r) {
+        // A cycle added while playing starts on its next whole period from t0.
+        const P = period(cycle);
+        const loopStart = t0 + Math.max(0, Math.ceil((ctx.currentTime - t0) / P)) * P;
+        r = { loopStart, index: 0, anim: null, lit: null, lastLit: -Infinity, n: cycle.items.length, P, until: ctx.currentTime };
+        cycles.set(cycle, r);
+      }
+      return r;
+    }
+
+    function tick() {
+      timer = setTimeout(tick, TICK_MS);
+      const ctx = sound.context;
+      if (!ctx || ctx.state !== 'running') return; // iOS interruption: catch up when it resumes
+      const now = ctx.currentTime, until = now + LOOKAHEAD;
+      const root = instrument.items[0];
+      for (const cycle of instrument.querySelectorAll('circle-cycle')) {
+        const r = record(cycle, ctx), P = period(cycle), kids = cycle.items, n = kids.length;
+        if (r.n !== n || r.P !== P) {
+          // An edit changed the ring or its beats. Keep the downbeat, and go on from the first step
+          // after the notes that are already scheduled, so no note plays twice or late.
+          const from = Math.max(now, r.until);
+          if (r.loopStart < from) r.loopStart += Math.floor((from - r.loopStart) / P) * P;
+          r.index = n ? Math.max(0, Math.ceil(((from - r.loopStart) / P) * n - 1e-9)) : 0;
+          if (r.index >= Math.max(n, 1)) { r.index = 0; r.loopStart += P; }
+          r.n = n; r.P = P;
+        }
+        for (let guard = 0; guard < 1000; guard++) {
+          const t = r.loopStart + (n ? (r.index * P) / n : 0);
+          if (t >= until) break;
+          if (t >= now) {
+            stats.minSlack = Math.min(stats.minSlack, t - now);
+            // The glow starts when the note comes out of the speaker.
+            const delay = Math.max(0, (t - now + (ctx.baseLatency ?? 0) + (ctx.outputLatency ?? 0)) * 1000);
+            if (cycle === root && r.index === 0) {
+              sound.playAt(cycle, t);
+              stats.notes++;
+              if (!reduce.matches) activity.glow(cycle, delay);
+            }
+            if (n) {
+              sound.playAt(kids[r.index], t);
+              stats.notes++;
+              if (reduce.matches) lit.push({ t, item: kids[r.index], cycle });
+              else activity.glow(kids[r.index], delay);
+            }
+          } else {
+            stats.skipped++;
+          }
+          if (n === 0 || ++r.index >= n) { r.index = 0; r.loopStart += P; }
+        }
+        r.until = until;
+      }
+      for (const cycle of cycles.keys()) if (!instrument.contains(cycle)) { cycles.get(cycle).anim?.cancel(); cycles.delete(cycle); }
+      syncHands(ctx);
+    }
+
+    // ---------- Playheads ----------
+    function syncHands(ctx) {
+      if (!playing || reduce.matches || !onScreen || document.hidden) return;
+      // Animations run on frame time, which moves in whole frames. So compare them at the frame
+      // time, through a smoothed offset between the audio clock and the page clock (seconds).
+      const raw = heardNow(ctx) - performance.now() / 1000;
+      offset = Math.abs(raw - offset) > 0.02 || Number.isNaN(offset) ? raw : offset + 0.1 * (raw - offset);
+      const heard = offset + (document.timeline.currentTime ?? performance.now()) / 1000;
+      for (const [cycle, r] of cycles) {
+        const P = period(cycle) * 1000;
+        if (!r.anim || r.anim.effect.getTiming().duration !== P) {
+          r.anim?.cancel();
+          cycle.hand.hidden = false;
+          r.anim = cycle.hand.animate([{ rotate: '0turn' }, { rotate: '1turn' }], { duration: P, iterations: Infinity });
+        }
+        if (heard < t0) { r.anim.pause(); r.anim.currentTime = 0; continue; } // the first note is not heard yet
+        if (r.anim.playState === 'paused') r.anim.play();
+        const want = (((heard * 1000 - r.loopStart * 1000) % P) + P) % P;
+        let diff = want - (r.anim.currentTime % P);
+        if (diff > P / 2) diff -= P; else if (diff < -P / 2) diff += P;
+        if (Math.abs(diff) > RESYNC_MS) { r.anim.currentTime = want; stats.resyncs++; }
+      }
+    }
+    function hideHands() {
+      for (const [cycle, r] of cycles) { r.anim?.cancel(); r.anim = null; cycle.hand.hidden = true; }
+    }
+
+    // ---------- Stepped highlight (reduced motion) ----------
+    function frame() {
+      raf = 0;
+      if (!playing || !reduce.matches || !onScreen) return;
+      const ctx = sound.context;
+      if (ctx) {
+        const heard = heardNow(ctx), now = performance.now();
+        lit = lit.filter((e) => {
+          if (e.t > heard) return true;
+          const r = cycles.get(e.cycle);
+          // Flash limit: the ring moves at most every 400 ms in one cycle (under 3 a second); faster steps are skipped.
+          if (r && now - r.lastLit >= MIN_LIT_MS && e.item.isConnected) {
+            r.lit?.setState('lit', false);
+            e.item.setState('lit', true);
+            r.lit = e.item;
+            r.lastLit = now;
+            stats.litMoves++;
+          }
+          return false;
+        });
+      }
+      raf = requestAnimationFrame(frame);
+    }
+    function clearLit() {
+      lit = [];
+      for (const r of cycles.values()) { r.lit?.setState('lit', false); r.lit = null; }
+    }
+
+    function startVisuals() {
+      if (!playing) return;
+      if (reduce.matches) { hideHands(); if (!raf) raf = requestAnimationFrame(frame); }
+      else { clearLit(); if (sound.context) syncHands(sound.context); }
+    }
+    function pauseVisuals() {
+      cancelAnimationFrame(raf); raf = 0;
+      for (const r of cycles.values()) r.anim?.pause();
+    }
+
+    // ---------- Play and Stop ----------
+    async function start() {
+      const ctx = await sound.ensureRunning();
+      if (playing) return;
+      playing = true;
+      cycles.clear();
+      offset = NaN;
+      stats.notes = stats.skipped = stats.resyncs = stats.litMoves = 0; stats.minSlack = Infinity;
+      t0 = ctx.currentTime + 0.05; // a short margin, so the first notes are not late
+      render();
+      tick();
+      startVisuals();
+    }
+    function stop() {
+      if (!playing) return;
+      playing = false;
+      clearTimeout(timer);
+      sound.cancelQueued();
+      pauseVisuals();
+      hideHands();
+      clearLit();
+      cycles.clear();
+      render();
+    }
+    function render() {
+      label.textContent = playing ? 'Stop' : 'Play';
+      button.toggleAttribute('data-playing', playing);
+    }
+
+    button.addEventListener('click', () => instrument.intent('play', 'button'));
+    instrument.addEventListener('circle-intent', (e) => {
+      if (e.detail.type !== 'play') return;
+      const on = !playing;
+      e.detail.playing = on;
+      if (on) start(); else stop();
+      instrument.announce(on ? 'Playing' : 'Stopped');
+    });
+    // Stop sound also stops the transport.
+    document.getElementById('sound-button').addEventListener('click', () => { if (!sound.wanted) stop(); });
+    reduce.addEventListener('change', startVisuals);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) pauseVisuals(); else startVisuals(); });
+    // Efficient background processing: no playhead work while the instrument is not rendered.
+    instrument.addEventListener('contentvisibilityautostatechange', (e) => {
+      onScreen = !e.skipped;
+      if (onScreen) startVisuals(); else pauseVisuals();
+    });
+
+    return { get playing() { return playing; }, stats, get t0() { return t0; }, cycles, heardNow, start, stop };
+  })();
+  globalThis.circleTransport = transport; // for checks in the console
+
+  // ---------- Editor: applies edit intents, with undo ----------
+  // Every edit is a transaction of small operations, each with its own inverse. Undo runs the
+  // inverses in reverse order and puts the same elements back, so a restored cycle keeps its
+  // playhead and its expanded state. Moves use moveBefore() where the browser has it: focus,
+  // animations and transitions survive the move. Elsewhere, insertBefore() and focus is put back.
+  const editor = (() => {
+    const LIMIT = 100;
+    const history = [];
+    let txn = null;
+    const undoKeys = /Mac|iPhone|iPad/.test(navigator.platform) ? 'Command Z' : 'Control Z';
+
+    function place(node, parent, ref) {
+      if (ref === node) return;
+      const focused = node.contains(document.activeElement) ? document.activeElement : null;
+      if ('moveBefore' in Element.prototype && node.isConnected && parent.isConnected) {
+        try { parent.moveBefore(node, ref); return; } catch { /* not allowed here: fall back */ }
+      }
+      parent.insertBefore(node, ref);
+      if (focused && document.activeElement !== focused) instrument.restoreFocus(focused);
+    }
+    const refAt = (parent, index, exclude) => parent.items.filter((k) => k !== exclude)[index] ?? null;
+
+    function begin(focus) { txn = { label: '', undo: [], focus }; }
+    function commit(label) {
+      if (txn?.undo.length) {
+        txn.label = label;
+        history.push(txn);
+        if (history.length > LIMIT) history.shift();
+      }
+      txn = null;
+      instrument.dispatchEvent(new Event('circle-history'));
+    }
+    function rollback() {
+      if (!txn) return;
+      for (const undo of txn.undo.toReversed()) undo();
+      txn = null;
+    }
+    // Each operation does its change and records its inverse in the open transaction.
+    function op(apply, undo) { apply(); txn.undo.push(undo); }
+    const insert = (node, parent, ref) => op(() => place(node, parent, ref), () => node.remove());
+    const detach = (node) => { const parent = node.parentElement, next = node.nextSibling; op(() => node.remove(), () => place(node, parent, next)); };
+    const moveTo = (node, parent, ref) => { const p0 = node.parentElement, n0 = node.nextSibling; op(() => place(node, parent, ref), () => place(node, p0, n0)); };
+    const replace = (oldEl, newEl) => op(() => oldEl.replaceWith(newEl), () => newEl.replaceWith(oldEl));
+    const attr = (node, name, value) => {
+      const old = node.getAttribute(name);
+      const set = (v) => (v == null ? node.removeAttribute(name) : node.setAttribute(name, v));
+      op(() => set(value), () => set(old));
+    };
+
+    function refuse(text) { instrument.announce(text); return `refused: ${text}`; }
+    const count = () => instrument.querySelectorAll('circle-cycle, circle-note').length;
+    // Edits from the toolbar keep focus there. Edits from the tree, a pointer or a key put it on the circle.
+    const select = (target, source) => instrument.intent('focus', source, { target, camera: true, keepFocus: source === 'button' });
+
+    function canAdd(target) {
+      if (!isItem(target)) return 'Select a circle first.';
+      if (count() >= MAX_CIRCLES) return `The instrument is full: ${MAX_CIRCLES} circles.`;
+      if (depthOf(target) >= MAX_DEPTH) return `No more levels: circles can be ${MAX_DEPTH - 1} levels inside the root cycle.`;
+      if (target instanceof CircleCycle && target.items.length >= MAX_RING) return `This ring is full: ${MAX_RING} circles.`;
+      return '';
+    }
+    // A pitch that no other circle on the ring has yet, so a new circle is easy to hear.
+    function freeRatio(parent) {
+      const used = new Set(parent.items.map((k) => { const r = k.ratio; return `${r.n}/${r.d}`; }));
+      return ['3/2', '5/4', '4/3', '2/1', '6/5', '5/3', '9/8', '15/8', '8/5', '16/15'].find((r) => !used.has(r)) ?? '3/2';
+    }
+
+    // Add: a new circle on the ring of the target. A note becomes a cycle to hold it.
+    // The selection stays on the cycle, so you can add several circles in a row.
+    function add({ target, index, source }) {
+      const why = canAdd(target);
+      if (why) return refuse(why);
+      begin(target);
+      let parent = target;
+      if (target instanceof CircleNote) {
+        parent = document.createElement('circle-cycle');
+        for (const name of ['voice', 'ratio']) if (target.hasAttribute(name)) parent.setAttribute(name, target.getAttribute(name));
+        parent.setAttribute('beats', String(target.parentElement?.beats ?? 4));
+        replace(target, parent);
+      }
+      const child = document.createElement('circle-note');
+      child.setAttribute('voice', parent.items.at(-1)?.voice ?? 'drum');
+      child.setAttribute('ratio', freeRatio(parent));
+      insert(child, parent, refAt(parent, index ?? parent.items.length));
+      if (!parent.expanded) parent.expanded = true;
+      instrument.refresh();
+      commit(`add ${shortName(child)}`);
+      select(parent, source);
+      sound.audition(child);
+      instrument.announce(`Added ${child.accessibleName}.`, 300);
+      return `added ${child.accessibleName}`;
+    }
+
+    function remove({ target, source }) {
+      if (!isItem(target)) return refuse('Select a circle first.');
+      if (isRootItem(target)) return refuse('The root cycle cannot be removed.');
+      const parent = target.parentElement, ring = parent.items, i = ring.indexOf(target);
+      const name = target.accessibleName;
+      // Move the selection first, so focus never falls to the page.
+      if (target.contains(instrument.active)) select(ring[i + 1] ?? ring[i - 1] ?? parent, source);
+      begin(target);
+      detach(target);
+      instrument.refresh();
+      commit(`remove ${name.split(', step')[0]}`);
+      instrument.announce(`Removed ${name}. To undo, press ${undoKeys} or select Undo.`, 500);
+      return `removed ${name}`;
+    }
+
+    // Move phases: start and step (a keyboard or tap-to-place move, one undo step), drop, cancel.
+    // Without a phase it is one move (drag and drop, or the Move menu).
+    function move({ target, into, index, phase, source }) {
+      if (phase === 'start') { begin(target); return 'started'; }
+      if (phase === 'cancel') {
+        rollback();
+        instrument.refresh();
+        if (target.isConnected) instrument.restoreFocus(target);
+        instrument.announce('Move cancelled.');
+        return 'cancelled';
+      }
+      if (phase === 'drop') {
+        const moved = txn?.undo.length > 0;
+        commit(`move ${shortName(target)}`);
+        instrument.announce(moved ? `Dropped: ${target.accessibleName}.` : 'Not moved.');
+        return moved ? `dropped: ${target.accessibleName}` : 'not moved';
+      }
+      if (!canPlace(target, into)) return refuse('It cannot go there.');
+      const own = !txn;
+      if (own) begin(target);
+      moveTo(target, into, refAt(into, index, target));
+      if (!into.expanded) into.expanded = true;
+      instrument.refresh();
+      if (own) {
+        commit(`move ${shortName(target)}`);
+        select(target, source);
+      }
+      instrument.announce(phase === 'step' ? target.accessibleName : `Moved: ${target.accessibleName}.`);
+      return `to ${target.accessibleName}`;
+    }
+
+    // Pitch: one step on the RATIOS list. Phases start, step, end and cancel group a pinch.
+    function pitch({ target, step, phase, quiet }) {
+      if (phase === 'start') { begin(target); return 'started'; }
+      if (phase === 'end') { commit(`pitch of ${shortName(target)}`); return 'done'; }
+      if (phase === 'cancel') { rollback(); instrument.refresh(); return 'cancelled'; }
+      if (!isItem(target)) return refuse('Select a circle first.');
+      if (isRootItem(target)) return refuse('The root cycle sets the base pitch. It does not change.');
+      const i = ratioIndex(target.ratio), j = Math.max(0, Math.min(RATIOS.length - 1, i + step));
+      if (j === i) return refuse(step > 0 ? 'This is the highest pitch.' : 'This is the lowest pitch.');
+      const own = !txn;
+      if (own) begin(target);
+      attr(target, 'ratio', RATIOS[j]);
+      instrument.refresh();
+      if (own) commit(`pitch of ${shortName(target)}`);
+      sound.audition(target);
+      const value = intervalName(target.ratio);
+      if (!quiet) instrument.announce(`Pitch: ${value}.`);
+      return value;
+    }
+
+    function beats({ target, step }) {
+      if (!(target instanceof CircleCycle)) return refuse('Only a cycle has beats.');
+      const n = Math.max(1, Math.min(16, target.beats + step));
+      if (n === target.beats) return refuse(step > 0 ? 'This is the most beats: 16.' : 'This is the fewest beats: 1.');
+      begin(target);
+      attr(target, 'beats', String(n));
+      instrument.refresh();
+      commit(`beats of ${shortName(target)}`);
+      instrument.announce(`${plural(n, 'beat')}.`);
+      return plural(n, 'beat');
+    }
+
+    function voice({ target, voice: v }) {
+      if (!isItem(target) || !VOICES[v]) return refuse('Select a circle first.');
+      if (target.voice === v) return `already ${VOICES[v]}`;
+      begin(target);
+      attr(target, 'voice', v);
+      instrument.refresh();
+      commit(`voice of ${shortName(target)}`);
+      sound.audition(target);
+      instrument.announce(`Voice: ${VOICES[v]}.`);
+      return VOICES[v];
+    }
+
+    function undo({ source }) {
+      if (instrument.moving) return refuse('Drop or cancel the move first.');
+      const entry = history.pop();
+      if (!entry) return refuse('Nothing to undo.');
+      for (const u of entry.undo.toReversed()) u();
+      instrument.refresh();
+      const focus = entry.focus?.isConnected && instrument.contains(entry.focus) ? entry.focus : instrument.active;
+      if (focus) select(focus, source);
+      instrument.dispatchEvent(new Event('circle-history'));
+      instrument.announce(`Undone: ${entry.label}.`);
+      return `undone: ${entry.label}`;
+    }
+
+    const handlers = { add, remove, move, pitch, beats, voice, undo };
+    instrument.addEventListener('circle-intent', (e) => {
+      const handler = handlers[e.detail.type];
+      if (handler) e.detail.result = handler(e.detail);
+    });
+
+    // Undo with Command or Control Z anywhere on the page, except in a dialog.
+    document.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && !document.querySelector('dialog:modal')) {
+        e.preventDefault();
+        instrument.intent('undo', 'keyboard');
+      }
+    });
+
+    return { get canUndo() { return history.length > 0; }, get undoLabel() { return history.at(-1)?.label ?? ''; }, canAdd, history };
+  })();
+  globalThis.circleEditor = editor; // for checks in the console
+
+  // ---------- Settings: motion, strike announcements, screen on, full screen ----------
+  const settings = (() => {
+    const store = {
+      get(key) { try { return localStorage.getItem(key); } catch { return null; } },
+      set(key, value) { try { value == null ? localStorage.removeItem(key) : localStorage.setItem(key, value); } catch { /* not kept */ } },
+    };
+
+    // Motion: three choices, and "Same as the system" says what the system setting is now.
+    const motionNow = document.getElementById('motion-now');
+    const radios = [...document.querySelectorAll('input[name="motion"]')];
+    function showMotion() {
+      for (const r of radios) r.checked = r.value === reduceMotion.setting;
+      motionNow.textContent = reduceMotion.system ? '(now: reduced)' : '(now: full)';
+    }
+    for (const r of radios) r.addEventListener('change', () => { if (r.checked) reduceMotion.set(r.value); });
+    reduceMotion.addEventListener('change', showMotion);
+    showMotion();
+
+    // Strike announcements: off unless chosen. Only strikes, never the transport.
+    const announce = document.getElementById('announce-strikes');
+    announce.checked = store.get('circle-announce-strikes') === 'on';
+    announce.addEventListener('change', () => store.set('circle-announce-strikes', announce.checked ? 'on' : null));
+    instrument.addEventListener('circle-intent', (e) => {
+      if (e.detail.type === 'strike' && announce.checked && isItem(e.detail.target)) instrument.announce(shortName(e.detail.target));
+    });
+
+    // Keep the screen on: a Screen Wake Lock while the page shows. On by default when the page
+    // runs installed or in full screen (the kiosk), off in a browser tab, and kept when changed.
+    const awake = document.getElementById('keep-awake');
+    const awakeHint = document.getElementById('awake-hint');
+    const kiosk = matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
+    const stored = store.get('circle-keep-awake');
+    awake.checked = stored ? stored === 'on' : kiosk;
+    let lock = null;
+    async function updateLock() {
+      if (!('wakeLock' in navigator)) {
+        awake.checked = false;
+        awake.disabled = true;
+        awakeHint.textContent = window.isSecureContext
+          ? 'This browser cannot keep the screen on. Use the device settings instead.'
+          : 'Not available here: it needs a secure address (https, or localhost). Use the device settings instead.';
+        return;
+      }
+      if (awake.checked && !document.hidden && !lock) {
+        try {
+          lock = await navigator.wakeLock.request('screen');
+          lock.addEventListener('release', () => { lock = null; });
+        } catch { /* refused, for example on low battery: try again when the page shows */ }
+      } else if (!awake.checked && lock) {
+        await lock.release();
+        lock = null;
+      }
+    }
+    awake.addEventListener('change', () => { store.set('circle-keep-awake', awake.checked ? 'on' : 'off'); updateLock(); });
+    // The browser releases the lock when the page is hidden: take it again when it shows.
+    document.addEventListener('visibilitychange', updateLock);
+    updateLock();
+
+    // Full screen: where the Fullscreen API exists (not on iPhone).
+    const fsSetting = document.getElementById('fullscreen-setting');
+    const fsButton = document.getElementById('fullscreen-button');
+    if (document.fullscreenEnabled) {
+      fsSetting.hidden = false;
+      const label = () => { fsButton.textContent = document.fullscreenElement ? 'Leave full screen' : 'Full screen'; };
+      fsButton.addEventListener('click', async () => {
+        try {
+          if (document.fullscreenElement) await document.exitFullscreen();
+          else await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+        } catch { instrument.announce('Full screen is not available.'); }
+      });
+      document.addEventListener('fullscreenchange', () => { label(); updateLock(); });
+      label();
+    }
+    return { get wakeLock() { return lock; } };
+  })();
+  globalThis.circleSettings = settings; // for checks in the console
+
+  // ---------- Edit mode button and edit tools ----------
+  const editUI = (() => {
+    const HOLD_MS = 400;
+    const editButton = document.getElementById('edit-button');
+    const tools = document.getElementById('edit-tools');
+    const bar = tools.querySelector('[role="toolbar"]');
+    const title = document.getElementById('edit-tools-title');
+    const anchor = document.getElementById('edit-anchor');
+    const frameAnchor = document.getElementById('frame-anchor');
+    const pitchValue = document.getElementById('pitch-value');
+    const pitchSlider = document.getElementById('pitch-slider');
+    const beatsValue = document.getElementById('beats-value');
+    const tool = (name) => bar.querySelector(`[data-tool="${name}"]`);
+    const moveTrigger = document.getElementById('move-trigger');
+    const voiceTrigger = document.getElementById('voice-trigger');
+    const moveMenu = document.getElementById('move-menu');
+    const voiceMenu = document.getElementById('voice-menu');
+    const anchored = CSS.supports('position-area: block-end');
+    const docked = matchMedia('(width < 40rem)'); // the CSS docks the tools above the round buttons
+
+    // ---------- Edit button: a tap toggles; a hold gives Edit mode until you let go ----------
+    let hold = null, swallowClick = false;
+    editButton.addEventListener('contextmenu', (e) => e.preventDefault());
+    editButton.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      editButton.setPointerCapture(e.pointerId);
+      const type = e.pointerType || 'mouse';
+      hold = { momentary: false, timer: 0 };
+      if (instrument.mode === 'play') {
+        hold.timer = setTimeout(() => {
+          hold.momentary = true;
+          instrument.intent('mode', type, { to: 'edit', momentary: true });
+        }, HOLD_MS);
+      }
+    });
+    const release = (e) => {
+      if (!hold) return;
+      clearTimeout(hold.timer);
+      if (hold.momentary) {
+        instrument.intent('mode', e.pointerType || 'mouse', { to: 'play', momentary: true });
+        swallowClick = true;
+        setTimeout(() => { swallowClick = false; }, 100);
+      }
+      hold = null;
+    };
+    editButton.addEventListener('pointerup', release);
+    editButton.addEventListener('pointercancel', release);
+    editButton.addEventListener('click', () => {
+      if (swallowClick) { swallowClick = false; return; }
+      instrument.intent('mode', 'button', { to: instrument.mode === 'edit' ? 'play' : 'edit' });
+    });
+
+    // ---------- Show, fill and place the tools ----------
+    const setDisabled = (button, off) => button.setAttribute('aria-disabled', String(!!off));
+    function sync() {
+      const item = instrument.active;
+      editButton.setAttribute('aria-pressed', String(instrument.mode === 'edit'));
+      const show = instrument.mode === 'edit' && isItem(item) && instrument.contains(item);
+      if (!show) {
+        if (tools.matches(':popover-open')) {
+          const hadFocus = tools.contains(document.activeElement);
+          tools.hidePopover();
+          if (hadFocus && isItem(item)) instrument.restoreFocus(item);
+        }
+        return;
+      }
+      if (!tools.matches(':popover-open')) tools.showPopover();
+      const root = isRootItem(item);
+      title.textContent = `Edit: ${shortName(item)}`;
+      setDisabled(tool('add'), editor.canAdd(item));
+      setDisabled(tool('remove'), root);
+      setDisabled(moveTrigger, root);
+      // The root cycle sets the base pitch, so it has no pitch tools.
+      bar.querySelector('[data-group="pitch"]').hidden = root;
+      if (!root) {
+        const i = ratioIndex(item.ratio), name = intervalName(item.ratio);
+        pitchValue.textContent = name;
+        if (!pitchSession) pitchSlider.value = String(i);
+        pitchSlider.setAttribute('aria-valuetext', name);
+        setDisabled(tool('pitch-down'), i === 0);
+        setDisabled(tool('pitch-up'), i === RATIOS.length - 1);
+      }
+      const isCycle = item instanceof CircleCycle;
+      bar.querySelector('[data-group="beats"]').hidden = !isCycle;
+      if (isCycle) {
+        beatsValue.textContent = plural(item.beats, 'beat');
+        setDisabled(tool('beats-down'), item.beats <= 1);
+        setDisabled(tool('beats-up'), item.beats >= 16);
+      }
+      for (const b of voiceMenu.querySelectorAll('[data-voice]')) b.setAttribute('aria-checked', String(b.dataset.voice === item.voice));
+      setDisabled(tool('undo'), !editor.canUndo);
+      tool('undo').title = editor.canUndo ? `Undo ${editor.undoLabel}` : 'Nothing to undo';
+      track();
+    }
+
+    // The proxy box follows the selected circle on screen for a short time after each change,
+    // while the camera flies and the ring springs into place.
+    let raf = 0, until = 0;
+    function track(ms = 900) {
+      until = Math.max(until, performance.now() + ms);
+      if (!raf) raf = requestAnimationFrame(follow);
+    }
+    function follow() {
+      raf = 0;
+      const item = instrument.active;
+      if (!tools.matches(':popover-open') || !isItem(item)) return;
+      const r = item.getBoundingClientRect(), pad = 8; // room for the focus ring
+      const box = (el, b, p) => Object.assign(el.style, { left: `${b.left - p}px`, top: `${b.top - p}px`, width: `${b.width + 2 * p}px`, height: `${b.height + 2 * p}px` });
+      box(anchor, r, pad);
+      const f = (instrument.framed ?? item).getBoundingClientRect();
+      box(frameAnchor, f, 0);
+      if (!anchored) placeByScript(r, pad, f);
+      if (performance.now() < until) raf = requestAnimationFrame(follow);
+    }
+    // No CSS anchor positioning: below, above, after or before the circle, else inside it at the bottom.
+    function placeByScript(r, pad, f) {
+      if (docked.matches) { tools.style.removeProperty('left'); tools.style.removeProperty('top'); return; }
+      const w = tools.offsetWidth, h = tools.offsetHeight, vw = innerWidth, vh = innerHeight, gap = 8 + pad;
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      const clampX = (x) => Math.max(8, Math.min(vw - w - 8, x));
+      const side = 12, beside = Math.max(8, Math.min(vh - h - 8, cy - h / 2));
+      const options = [
+        [f.right + side, beside, f.right + side + w + 8 <= vw],
+        [f.left - side - w, beside, f.left - side - w >= 8],
+        [cx - w / 2, r.bottom + gap, r.bottom + gap + h <= vh],
+        [cx - w / 2, r.top - gap - h, r.top - gap - h >= 0],
+        [r.right + gap, cy - h / 2, r.right + gap + w <= vw],
+        [r.left - gap - w, cy - h / 2, r.left - gap - w >= 0],
+        [cx - w / 2, Math.min(r.bottom, vh) - h - 12, true],
+      ];
+      const [x, y] = options.find((o) => o[2]);
+      Object.assign(tools.style, { left: `${clampX(x)}px`, top: `${Math.max(8, Math.min(vh - h - 8, y))}px` });
+    }
+
+    for (const type of ['circle-intent', 'circle-toggle', 'circle-history', 'circle-moving']) instrument.addEventListener(type, () => queueMicrotask(sync));
+    instrument.addEventListener('circle-camera', () => track(600));
+    instrument.addEventListener('focusin', () => queueMicrotask(sync));
+    addEventListener('resize', () => track(300));
+    addEventListener('scroll', () => track(300), { passive: true });
+    // A screen-reader double-tap in Edit mode opens the tools: focus goes to the first one.
+    instrument.addEventListener('circle-open-tools', () => queueMicrotask(() => {
+      sync();
+      bar.querySelector('button:not([aria-disabled="true"])')?.focus();
+    }));
+
+    // ---------- Toolbar actions ----------
+    bar.addEventListener('click', (e) => {
+      const button = e.target.closest('button[data-tool]');
+      if (!button || !bar.contains(button)) return;
+      const item = instrument.active;
+      if (button.getAttribute('aria-disabled') === 'true') {
+        const why = {
+          add: editor.canAdd(item), remove: 'The root cycle cannot be removed.', undo: 'Nothing to undo.',
+          'pitch-down': isRootItem(item) ? 'The root cycle sets the base pitch.' : 'This is the lowest pitch.',
+          'pitch-up': isRootItem(item) ? 'The root cycle sets the base pitch.' : 'This is the highest pitch.',
+          'beats-down': 'This is the fewest beats: 1.', 'beats-up': 'This is the most beats: 16.',
+        }[button.dataset.tool];
+        if (why) instrument.announce(why);
+        return;
+      }
+      switch (button.dataset.tool) {
+        case 'add': instrument.intent('add', 'button', { target: item }); break;
+        case 'remove': instrument.intent('remove', 'button', { target: item }); break;
+        case 'pitch-down': instrument.intent('pitch', 'button', { target: item, step: -1 }); break;
+        case 'pitch-up': instrument.intent('pitch', 'button', { target: item, step: 1 }); break;
+        case 'beats-down': instrument.intent('beats', 'button', { target: item, step: -1 }); break;
+        case 'beats-up': instrument.intent('beats', 'button', { target: item, step: 1 }); break;
+        case 'undo': instrument.intent('undo', 'button'); break;
+        // Done ends editing: back to Play mode, and focus goes back to the circle.
+        case 'done':
+          instrument.intent('focus', 'button', { target: item, camera: true });
+          instrument.intent('mode', 'button', { to: 'play' });
+          break;
+      }
+    });
+    // The slider: a pointer drag is one undo step (from the first input to the change at release).
+    // The slider speaks its own value, so the edit is not announced again.
+    let pitchSession = false;
+    pitchSlider.addEventListener('input', () => {
+      const item = instrument.active;
+      if (!isItem(item) || isRootItem(item)) return;
+      if (!pitchSession) { pitchSession = true; instrument.intent('pitch', 'button', { target: item, phase: 'start' }); }
+      const step = Number(pitchSlider.value) - ratioIndex(item.ratio);
+      if (step) instrument.intent('pitch', 'button', { target: item, step, phase: 'step', quiet: true });
+    });
+    // A slider keeps the arrow keys, also in a native focusgroup. Here Up and Down (and Page Up,
+    // Page Down, Home, End) change the pitch, and Left and Right move along the toolbar, as on a button.
+    const toolbarItems = () => [...bar.querySelectorAll('button, input')].filter((b) => b.closest('[focusgroup]') === bar && b.checkVisibility());
+    pitchSlider.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      const list = toolbarItems(), i = list.indexOf(pitchSlider);
+      const ahead = (e.key === 'ArrowRight') !== (getComputedStyle(bar).direction === 'rtl');
+      e.preventDefault();
+      e.stopPropagation();
+      list[(i + (ahead ? 1 : -1) + list.length) % list.length]?.focus();
+    });
+    pitchSlider.addEventListener('change', () => {
+      if (!pitchSession) return;
+      pitchSession = false;
+      instrument.intent('pitch', 'button', { target: instrument.active, phase: 'end' });
+    });
+
+    // Escape in the tools (not in a menu) goes back to the circle.
+    tools.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !e.target.closest('[popover="auto"]') && isItem(instrument.active)) {
+        e.preventDefault();
+        instrument.intent('focus', 'keyboard', { target: instrument.active, camera: true });
+      }
+    });
+
+    // Toolbar keys where focusgroup is missing: one tab stop, Left and Right, Home and End.
+    if (!('focusGroup' in HTMLElement.prototype)) {
+      const items = toolbarItems;
+      const setStop = (target) => { for (const b of items()) b.tabIndex = b === target ? 0 : -1; };
+      setStop(items()[0]);
+      bar.addEventListener('focusin', (e) => { if (items().includes(e.target)) setStop(e.target); });
+      bar.addEventListener('keydown', (e) => {
+        const list = items(), i = list.indexOf(document.activeElement);
+        if (i < 0) return;
+        const rtl = getComputedStyle(bar).direction === 'rtl';
+        const steps = { ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1 };
+        let next = null;
+        // On the slider, Up and Down change the value, and Left and Right still move along the toolbar.
+        if (e.key in steps) next = list[(i + steps[e.key] + list.length) % list.length];
+        else if (e.key === 'Home') next = list[0];
+        else if (e.key === 'End') next = list.at(-1);
+        if (!next) return;
+        e.preventDefault();
+        next.focus();
+      });
+    }
+
+    // ---------- Menus: Move and Voice ----------
+    // Keyboard opens enter the menu; Escape closes it and focus goes back to its trigger.
+    const enterOnOpen = new WeakSet();
+    const menuItems = (menu) => [...menu.querySelectorAll('[focusgroup] > button, [focusgroup] > [role="group"] > button')];
+    for (const [trigger, menu] of [[moveTrigger, moveMenu], [voiceTrigger, voiceMenu]]) {
+      trigger.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') enterOnOpen.add(menu);
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (menu.matches(':popover-open')) menuItems(menu)[0]?.focus();
+          else { enterOnOpen.add(menu); trigger.click(); }
+        }
+      });
+      trigger.addEventListener('click', (e) => {
+        if (trigger.getAttribute('aria-disabled') === 'true') { e.preventDefault(); e.stopImmediatePropagation(); instrument.announce('The root cycle cannot move.'); }
+      }, true);
+      menu.addEventListener('beforetoggle', (e) => { if (e.newState === 'open' && menu === moveMenu) buildMoveMenu(); });
+      menu.addEventListener('toggle', (e) => {
+        const open = e.newState === 'open';
+        trigger.setAttribute('aria-expanded', String(open));
+        if (!open) return;
+        if (!anchored) {
+          const r = trigger.getBoundingClientRect();
+          Object.assign(menu.style, { left: `${Math.min(r.left, innerWidth - menu.offsetWidth - 8)}px`, top: `${Math.min(r.bottom + 4, innerHeight - menu.offsetHeight - 8)}px` });
+        }
+        if (enterOnOpen.has(menu)) { enterOnOpen.delete(menu); menuItems(menu)[0]?.focus(); }
+      });
+      // Tab leaves the menu and closes it.
+      menu.addEventListener('focusout', (e) => { if (!menu.contains(e.relatedTarget) && e.relatedTarget !== trigger) menu.hidePopover(); });
+      if (!('focusGroup' in HTMLElement.prototype)) {
+        const group = menu.querySelector('[focusgroup]');
+        group.setAttribute('role', 'menu');
+        group.addEventListener('keydown', (e) => {
+          if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+          const items = menuItems(menu), i = items.indexOf(document.activeElement);
+          if (i < 0) return;
+          const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (i + (e.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length;
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          items[next].focus({ preventScroll: true });
+        }, true);
+      }
+    }
+    const markMenuItems = (menu) => {
+      if ('focusGroup' in HTMLElement.prototype) return;
+      for (const b of menuItems(menu)) if (!b.hasAttribute('role')) b.setAttribute('role', 'menuitem');
+    };
+    markMenuItems(voiceMenu);
+
+    // The Move menu lists the places this circle can go from here.
+    function buildMoveMenu() {
+      const item = instrument.active;
+      const group = moveMenu.querySelector('[focusgroup]');
+      group.replaceChildren();
+      if (!isItem(item) || isRootItem(item)) return;
+      const parent = item.parentElement, ring = parent.items, i = ring.indexOf(item), n = ring.length;
+      const entry = (label, run) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = label;
+        b.addEventListener('click', () => { moveMenu.hidePopover(); run(); });
+        group.append(b);
+      };
+      const moveTo = (into, index) => instrument.intent('move', 'button', { target: item, into, index });
+      if (n > 1) {
+        entry('Earlier on the ring', () => moveTo(parent, (i - 1 + n) % n));
+        entry('Later on the ring', () => moveTo(parent, (i + 1) % n));
+      }
+      const outer = parent.parentElement;
+      if (outer instanceof CircleCycle && canPlace(item, outer)) entry(`Out to ${shortName(outer)}`, () => moveTo(outer, outer.items.indexOf(parent) + 1));
+      for (const c of ring) if (c !== item && canPlace(item, c)) entry(`Into ${shortName(c)}`, () => moveTo(c, c.items.length));
+      entry('Choose a place…', () => instrument.startMove(item, 'button'));
+      markMenuItems(moveMenu);
+    }
+    voiceMenu.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-voice]');
+      if (!b) return;
+      voiceMenu.hidePopover();
+      instrument.intent('voice', 'button', { target: instrument.active, voice: b.dataset.voice });
+    });
+
+    sync();
+    return { sync, tools };
+  })();
+
+  // ---------- Input log (only with ?log): proves that every device gives the same intents ----------
+  function startIntentLog() {
+    const section = document.createElement('section');
+    section.className = 'intent-log';
+    section.setAttribute('aria-labelledby', 'log-heading');
+    section.innerHTML = `
+      <h2 id="log-heading">Input log</h2>
+      <p id="log-summary"></p>
+      <p><button type="button" id="log-clear">Clear log</button></p>
+      <div class="table-wrap" role="region" aria-labelledby="log-caption" tabindex="0">
+        <table>
+          <caption id="log-caption" class="visually-hidden">Intents, newest first</caption>
+          <thead><tr><th scope="col">#</th><th scope="col">Source</th><th scope="col">Intent</th><th scope="col">Circle</th><th scope="col">Detail</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>`;
+    document.querySelector('main').append(section);
+    const tbody = section.querySelector('tbody');
+    const summary = section.querySelector('#log-summary');
+    let count = 0;
+    let inputDelays = [], totals = [];
+    const median = (v) => { if (!v.length) return null; const s = [...v].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+    const ms = (v) => (v == null ? '–' : `${v.toFixed(1)} ms`);
+    const showSummary = () => {
+      summary.textContent = `Touch points the device reports: ${navigator.maxTouchPoints}. Most pointers down at once: ${instrument.mostPointers}. Intents logged: ${count}. ` +
+        `Strikes with sound: ${totals.length}. Median input delay: ${ms(median(inputDelays))}. Median software total (input + sound output): ${ms(median(totals))}.`;
+    };
+    section.querySelector('#log-clear').addEventListener('click', () => { tbody.replaceChildren(); count = 0; inputDelays = []; totals = []; showSummary(); });
+    instrument.addEventListener('circle-intent', (e) => {
+      const d = e.detail;
+      if (d.audio) {
+        if (d.audio.inputDelay != null) inputDelays.push(d.audio.inputDelay);
+        if (d.audio.inputDelay != null) totals.push(d.audio.inputDelay + d.audio.output);
+      }
+      const timing = d.audio ? ` · input ${d.audio.inputDelay?.toFixed(1) ?? '–'} ms + sound ${d.audio.output.toFixed(1)} ms${d.audio.partial ? ' (partial)' : ''}` : d.type === 'strike' ? ' · no sound' : '';
+      const detail = d.type === 'strike' ? `position ${d.position.toFixed(2)}${timing}`
+        : d.type === 'focus' ? (d.camera ? 'camera follows' : 'camera stays')
+        : d.type === 'play' ? (d.playing ? 'playing' : 'stopped')
+        : d.type === 'mode' ? `${d.to} mode${d.momentary ? ' (hold)' : ''}`
+        : d.type !== 'zoom' ? [d.phase, d.result].filter(Boolean).join(' · ')
+        : `view: ${d.to === 'all' ? 'whole instrument' : d.to.accessibleName}`;
+      count += 1;
+      console.log('[intent]', d.source, d.type, d.name ?? '', detail);
+      const tr = document.createElement('tr');
+      for (const text of [count, d.source, d.type, d.name ?? '', detail]) {
+        const td = document.createElement('td');
+        td.textContent = text;
+        tr.append(td);
+      }
+      tbody.prepend(tr);
+      while (tbody.rows.length > 40) tbody.lastElementChild.remove();
+      showSummary();
+    });
+    showSummary();
+  }
+  if (new URLSearchParams(location.search).has('log')) startIntentLog();
+
+  // ---------- Media queries, used by the audit ----------
+  const queries = {
+    more: matchMedia('(prefers-contrast: more)'),
+    forced: matchMedia('(forced-colors: active)'),
+  };
+
+  if (new URLSearchParams(location.search).has('audit')) runAudit();
+
+  // ---------- APCA audit ----------
+  // An independent implementation of the published APCA 0.0.98G-4g formula
+  // (the apca-w3 reference code has a limited licence, so it is not included).
+  function runAudit() {
+    const THEMES = ['base', 'more'];
+    const TARGETS = {
+      base: { body: 75, label: 60, mark: 45, floor: 30 },
+      more: { body: 90, label: 75, mark: 60, floor: 30 },
+    };
+    // A background is a stack of tokens painted over the black page, bottom first.
+    // Depth d is d stacked circle fills plus the frost edge (the lightest part of the circle).
+    const DEPTHS = [1, 2, 3, 4];
+    const depth = (d) => [...Array(d).fill('circle-fill'), 'frost'];
+    const BACKGROUNDS = {
+      page: [],
+      surface: ['surface'],
+      'surface over depth 4': [...depth(4), 'surface'],
+      'active button': ['active'],
+      ...Object.fromEntries(DEPTHS.map((d) => [`depth ${d}`, depth(d)])),
+      ...Object.fromEntries(DEPTHS.map((d) => [`depth ${d} at strike peak`, [...depth(d), 'strike-glow']])),
+    };
+    // [foreground, background, kind, where it is used]
+    const PAIRS = [
+      ['text', 'page', 'body', 'Page text'],
+      ['text', 'surface', 'body', 'Panel and dialog text'],
+      ['text', 'surface over depth 4', 'body', 'Panel text over the deepest circle'],
+      ['muted', 'page', 'label', 'Captions'],
+      ['muted', 'surface', 'label', 'Secondary text on panels'],
+      ['text', 'active button', 'label', 'Text and icons on an active button'],
+      ['line', 'page', 'mark', 'Button and control borders'],
+      ['line', 'surface over depth 4', 'mark', 'Control borders on the panel'],
+      ...DEPTHS.map((d) => ['circle-line', `depth ${d}`, 'mark', `Outline and voice mark of a depth ${d} circle`]),
+      // At the peak of a strike glow the marks must stay readable (the glow itself is decorative).
+      ...DEPTHS.map((d) => ['circle-line', `depth ${d} at strike peak`, 'floor', `Outline and voice mark during a strike at depth ${d}`]),
+      ...DEPTHS.map((d) => ['playhead', `depth ${d}`, 'mark', `Playhead and stepped ring at depth ${d}`]),
+      ...DEPTHS.map((d) => ['text', `depth ${d}`, 'label', `Labels at depth ${d}`]),
+    ];
+    const FOCUS_BACKGROUNDS = ['page', 'surface', 'active button', ...DEPTHS.map((d) => `depth ${d}`)];
+    const TOKENS = ['page', 'text', 'muted', 'line', 'surface', 'hover', 'active', 'circle-fill', 'strike-glow', 'frost', 'circle-line', 'playhead'];
+
+    const ctx = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+    const root = getComputedStyle(document.documentElement);
+
+    // [r, g, b, alpha] of a CSS colour, in sRGB.
+    function toRGBA(css) {
+      ctx.fillStyle = '#010203';
+      ctx.fillStyle = css;
+      if (ctx.fillStyle === '#010203' && css.trim() !== '#010203') throw new Error(`Cannot parse colour: ${css}`);
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+      return [r, g, b, a / 255];
+    }
+    // Source-over in sRGB, as the browser blends.
+    const over = ([r, g, b, a], bg) => [r, g, b].map((c, i) => c * a + bg[i] * (1 - a));
+    const paint = (token, layers) => layers.reduce((bg, name) => over(token(name), bg), token('page').slice(0, 3));
+
+    function apcaY([r, g, b]) {
+      const y = 0.2126729 * (r / 255) ** 2.4 + 0.7151522 * (g / 255) ** 2.4 + 0.072175 * (b / 255) ** 2.4;
+      return y < 0.022 ? y + (0.022 - y) ** 1.414 : y;
+    }
+    function lc(fg, bg) {
+      const yt = apcaY(fg), yb = apcaY(bg);
+      if (Math.abs(yb - yt) < 0.0005) return 0;
+      if (yb > yt) {
+        const s = (yb ** 0.56 - yt ** 0.57) * 1.14;
+        return s < 0.1 ? 0 : (s - 0.027) * 100;
+      }
+      const s = (yb ** 0.65 - yt ** 0.62) * 1.14;
+      return s > -0.1 ? 0 : (s + 0.027) * 100;
+    }
+    function wcagRatio(a, b) {
+      const lum = (rgb) => {
+        const [r, g, bl] = rgb.map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+      };
+      const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+      return (hi + 0.05) / (lo + 0.05);
+    }
+
+    // System colours for the two-tone focus ring, in the dark colour scheme.
+    function systemColours() {
+      const probe = document.createElement('span');
+      probe.style.cssText = 'color-scheme:dark;color:CanvasText;background-color:Canvas;position:absolute';
+      document.body.append(probe);
+      const cs = getComputedStyle(probe);
+      const out = { CanvasText: toRGBA(cs.color).slice(0, 3), Canvas: toRGBA(cs.backgroundColor).slice(0, 3) };
+      probe.remove();
+      return out;
+    }
+
+    const results = [];
+    const sys = systemColours();
+    for (const theme of THEMES) {
+      const targets = TARGETS[theme];
+      const token = (name) => toRGBA(root.getPropertyValue(`--${theme}-${name}`));
+      for (const [fg, bgName, kind, use] of PAIRS) {
+        const bg = paint(token, BACKGROUNDS[bgName]);
+        const a = over(token(fg), bg);
+        const value = lc(a, bg);
+        results.push({ theme, pair: `${fg} on ${bgName}`, use, lc: round(value), min: targets[kind], pass: Math.abs(value) >= targets[kind], wcag2: round(wcagRatio(a, bg), 2) });
+      }
+      for (const bgName of FOCUS_BACKGROUNDS) {
+        const fill = paint(token, BACKGROUNDS[bgName]);
+        const value = Math.max(Math.abs(lc(sys.CanvasText, fill)), Math.abs(lc(sys.Canvas, fill)));
+        const ratio = Math.max(wcagRatio(sys.CanvasText, fill), wcagRatio(sys.Canvas, fill));
+        results.push({ theme, pair: `focus ring on ${bgName}`, use: 'Focus ring (better of its two tones)', lc: round(value), min: targets.mark, pass: value >= targets.mark, wcag2: round(ratio, 2) });
+      }
+    }
+
+    // Check that the active tokens are wired to the set for the current theme.
+    const wiring = [];
+    if (!queries.forced.matches) {
+      const current = queries.more.matches ? 'more' : 'base';
+      const probe = document.createElement('span');
+      document.body.append(probe);
+      for (const name of TOKENS) {
+        probe.style.color = `var(--${name})`;
+        const active = toRGBA(getComputedStyle(probe).color);
+        const expected = toRGBA(root.getPropertyValue(`--${current}-${name}`));
+        if (active.join() !== expected.join()) wiring.push(`--${name} does not match --${current}-${name}`);
+      }
+      probe.remove();
+    }
+
+    const failures = results.filter((r) => !r.pass);
+    for (const theme of THEMES) {
+      console.groupCollapsed(`[audit] ${theme}`);
+      console.table(results.filter((r) => r.theme === theme).map(({ theme: _, ...r }) => r));
+      console.groupEnd();
+    }
+    console.log(`[audit] ${results.length} pairs, ${failures.length} failing, wiring problems: ${wiring.length}`, { failures, wiring });
+    renderAudit(THEMES, results, failures, wiring);
+  }
+
+  function renderAudit(themes, results, failures, wiring) {
+    const section = document.createElement('section');
+    section.className = 'audit';
+    section.setAttribute('aria-labelledby', 'audit-heading');
+    const pairs = [...new Set(results.map((r) => r.pair))];
+    const cell = (r) => `${r.pass ? 'Pass' : 'FAIL'} ${Math.abs(r.lc).toFixed(1)} (min ${r.min}) · ${r.wcag2}:1`;
+    section.innerHTML = `
+      <h2 id="audit-heading">Colour audit</h2>
+      <p id="audit-summary"></p>
+      <div class="table-wrap" role="region" aria-labelledby="audit-caption" tabindex="0">
+        <table>
+          <caption id="audit-caption">APCA Lc (absolute) with the target, then the WCAG 2 ratio for reference</caption>
+          <thead><tr><th scope="col">Pair</th>${themes.map((t) => `<th scope="col">${t}</th>`).join('')}</tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>`;
+    section.querySelector('#audit-summary').textContent =
+      `${results.length} pairs in ${themes.length} themes: ${failures.length ? `${failures.length} fail` : 'all pass'}. ` +
+      (wiring.length ? `Wiring problems: ${wiring.join('; ')}.` : 'Active tokens match the current theme.');
+    const tbody = section.querySelector('tbody');
+    for (const pair of pairs) {
+      const tr = document.createElement('tr');
+      const th = document.createElement('th');
+      th.scope = 'row';
+      th.textContent = pair;
+      tr.append(th);
+      for (const theme of themes) {
+        const td = document.createElement('td');
+        td.textContent = cell(results.find((r) => r.theme === theme && r.pair === pair));
+        tr.append(td);
+      }
+      tbody.append(tr);
+    }
+    document.querySelector('main').append(section);
+  }
+
+  function round(n, digits = 1) {
+    const f = 10 ** digits;
+    return Math.round(n * f) / f;
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+# macOS
+.DS_Store
+
+# Python bytecode from serve.py
+__pycache__/
+*.pyc
+
+# Editors
+.vscode/
+.idea/
+*.swp
+
+# Local certificates, if you serve over HTTPS for the kiosk
+*.pem
+*.key

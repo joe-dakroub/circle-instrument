@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="text-scale" content="scale">
+<meta name="color-scheme" content="light dark">
+<title>Circle instrument · Step 0 latency test</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: light dark;
+    --target-size: 24px;
+    --gap: 1rem;
+    @media (pointer: coarse) { --target-size: 44px; }
+  }
+
+  body {
+    margin: 0;
+    font-family: system-ui, sans-serif;
+    line-height: 1.5;
+    background: Canvas;
+    color: CanvasText;
+    overflow-wrap: break-word;
+  }
+
+  header, main { max-inline-size: 64rem; margin-inline: auto; padding: var(--gap); }
+  h1 { font-size: 1.75rem; margin-block: 0 .25rem; text-wrap: balance; }
+  h2 { font-size: 1.25rem; margin-block: 0 .5rem; text-wrap: balance; }
+  p, li { text-wrap: pretty; }
+  section { margin-block-end: 2rem; }
+
+  :where(button, select, input[type="range"]) {
+    min-block-size: var(--target-size);
+    min-inline-size: var(--target-size);
+    font: inherit;
+  }
+  label:has(input[type="checkbox"], input[type="radio"]) {
+    display: inline-flex;
+    align-items: center;
+    gap: .5rem;
+    min-block-size: var(--target-size);
+  }
+
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--gap);
+    align-items: center;
+  }
+  .controls > * { min-inline-size: 0; }
+  fieldset { border: 1px solid GrayText; padding: .25rem .75rem .5rem; margin: 0; }
+  fieldset label { margin-inline-end: 1rem; }
+
+  /* The only surface that takes raw touch. Browser zoom stays on everywhere else. */
+  .surface {
+    touch-action: none;
+    display: grid;
+    place-items: center;
+    padding: var(--gap);
+  }
+
+  .pad {
+    inline-size: min(100%, 70vmin, 36rem);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    border: .25rem solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+    font-size: 1.5rem;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* A small lightness change, below the WCAG 2.3.1 flash threshold, so fast tapping is not a strobe. */
+  .pad:active { background: color-mix(in oklab, CanvasText 6%, Canvas); }
+
+  :focus-visible {
+    outline: .25rem solid CanvasText;
+    outline-offset: .125rem;
+    box-shadow: 0 0 0 .5rem Canvas;
+  }
+
+  .status { min-block-size: 1.5em; font-weight: 600; }
+
+  dl.facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    gap: .25rem var(--gap);
+    margin: 0;
+  }
+  dl.facts div { padding-block: .25rem; border-block-end: 1px solid GrayText; }
+  dl.facts dt { font-size: .875rem; }
+  dl.facts dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  .table-wrap { overflow-x: auto; }
+  table { border-collapse: collapse; inline-size: 100%; font-variant-numeric: tabular-nums; }
+  caption { text-align: start; font-weight: 600; padding-block: .5rem; }
+  th, td { text-align: end; padding: .25rem .5rem; border-block-end: 1px solid GrayText; }
+  th:nth-child(2), td:nth-child(2) { text-align: start; }
+
+  pre {
+    white-space: pre-wrap;
+    font-size: .875rem;
+    max-block-size: 20rem;
+    overflow: auto;
+    border: 1px solid GrayText;
+    padding: .5rem;
+  }
+  .copy { position: relative; display: inline-flex; align-items: center; gap: .5rem; }
+  .tip { opacity: 0; transition: opacity .2s; }
+  .tip:not(:empty) { opacity: 1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Latency test</h1>
+  <p>Step 0 of the circle instrument. Strike the circle and measure how long the sound takes. The page logs the software part of the delay; a microphone measures the full delay.</p>
+</header>
+
+<main>
+  <section aria-labelledby="setup-heading">
+    <h2 id="setup-heading">Setup</h2>
+    <div class="controls">
+      <button type="button" id="sound-toggle">Start sound</button>
+      <label>Volume <input type="range" id="volume" min="0" max="1" step="0.01" value="0.7"></label>
+      <fieldset>
+        <legend>Test sound</legend>
+        <label><input type="radio" name="voice" value="drum" checked> Drum</label>
+        <label><input type="radio" name="voice" value="click"> Click</label>
+      </fieldset>
+      <label><input type="checkbox" id="limiter" checked> Limiter</label>
+      <label>Latency hint
+        <select id="hint">
+          <option value="interactive" selected>interactive</option>
+          <option value="balanced">balanced</option>
+          <option value="playback">playback</option>
+          <option value="0">0 (lowest the browser allows)</option>
+        </select>
+      </label>
+    </div>
+    <p class="status" id="status" role="status"></p>
+  </section>
+
+  <section aria-labelledby="pad-heading">
+    <h2 id="pad-heading">Pad</h2>
+    <p>Tap, click, or focus and press Enter or Space. With VoiceOver or TalkBack, double-tap. Strikes near the edge sound brighter.</p>
+    <div class="surface">
+      <button type="button" id="pad" class="pad">Strike</button>
+    </div>
+  </section>
+
+  <section aria-labelledby="results-heading">
+    <h2 id="results-heading">Results</h2>
+    <dl class="facts" id="summary">
+      <div><dt>Strikes</dt><dd id="s-count">0</dd></div>
+      <div><dt>Median software total</dt><dd id="s-total">–</dd></div>
+      <div><dt>Median input delay</dt><dd id="s-input">–</dd></div>
+      <div><dt>Most touches at once</dt><dd id="s-touches">0</dd></div>
+    </dl>
+
+    <div class="table-wrap">
+      <table>
+        <caption>Last 10 strikes (milliseconds)</caption>
+        <thead>
+          <tr>
+            <th scope="col">#</th>
+            <th scope="col">Source</th>
+            <th scope="col">Input delay</th>
+            <th scope="col">Audio output</th>
+            <th scope="col">Software total</th>
+            <th scope="col">Output timestamp</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <p>Input delay is the time from the input event to the handler. Audio output is <code>baseLatency</code> plus <code>outputLatency</code>. If a browser has no <code>outputLatency</code>, the software total is marked partial. Output timestamp is a second estimate of the audio delay from <code>getOutputTimestamp()</code>. Chrome reports it with the device delay included. Safari reports values near 0 because it does not include the device delay, so ignore the column there. None of these includes the touch screen's own scan delay; only a microphone measures the full delay.</p>
+
+    <h3>Device</h3>
+    <dl class="facts" id="device"></dl>
+
+    <div class="controls" style="margin-block-start: var(--gap)">
+      <span class="copy">
+        <button type="button" id="copy">Copy results as JSON</button>
+        <span class="tip" id="copy-tip" role="status"></span>
+      </span>
+      <button type="button" id="clear">Clear results</button>
+    </div>
+    <details id="raw">
+      <summary>Raw results (JSON)</summary>
+      <pre id="log"></pre>
+    </details>
+  </section>
+
+  <section aria-labelledby="how-heading">
+    <h2 id="how-heading">How to measure</h2>
+    <ol>
+      <li>Use the built-in speaker or a wired speaker. Bluetooth adds 100 ms or more.</li>
+      <li>Select Start sound, then choose the Click test sound. Its onset is sharp.</li>
+      <li>Put a microphone between the screen and the speaker, or tape a contact microphone to the glass.</li>
+      <li>Record 10 taps with a fingernail or a stylus, so each tap makes a sound.</li>
+      <li>In an audio editor, measure from each tap's onset to the click's onset. Note the median.</li>
+      <li>Do it again with the limiter off, and with each latency hint. Copy the JSON results each time.</li>
+    </ol>
+  </section>
+</main>
+
+<script type="module">
+  const PARTIALS = [1, 1.59, 2.14, 2.30, 2.65, 2.92]; // circular membrane modes
+  const AMPS = [1, 0.7, 0.5, 0.4, 0.32, 0.25];
+  const FUNDAMENTAL = 160;
+  const MAX_VOICES = 24;
+  const CLICK_GUARD_MS = 500;
+
+  const $ = (id) => document.getElementById(id);
+  const ui = {
+    toggle: $('sound-toggle'), volume: $('volume'), limiter: $('limiter'), hint: $('hint'),
+    status: $('status'), pad: $('pad'), rows: $('rows'), device: $('device'),
+    count: $('s-count'), total: $('s-total'), input: $('s-input'), touches: $('s-touches'),
+    copy: $('copy'), copyTip: $('copy-tip'), clear: $('clear'), raw: $('raw'), log: $('log'),
+  };
+
+  let ctx = null;
+  let master = null;
+  let limiter = null;
+  let clickBuffer = null;
+  let wantSound = false;
+  let voice = 'drum';
+  const voices = [];
+  let strikes = [];
+  const activePointers = new Set();
+  let maxTouches = 0;
+  let lastDirect = -Infinity; // time of the last pointer or key event on the pad
+
+  console.log('[latency] navigator.maxTouchPoints =', navigator.maxTouchPoints);
+
+  // ---------- Audio ----------
+
+  function hintValue() {
+    const n = Number(ui.hint.value);
+    return Number.isNaN(n) ? ui.hint.value : n;
+  }
+
+  function createContext() {
+    // iPhone: without this, the silent switch mutes Web Audio.
+    if ('audioSession' in navigator) {
+      try { navigator.audioSession.type = 'playback'; } catch { /* not allowed here */ }
+    }
+    ctx = new AudioContext({ latencyHint: hintValue() });
+    master = new GainNode(ctx, { gain: Number(ui.volume.value) });
+    limiter = new DynamicsCompressorNode(ctx, { threshold: -3, knee: 0, ratio: 20, attack: 0.001, release: 0.1 });
+    connectMaster();
+    clickBuffer = makeClickBuffer();
+    ctx.addEventListener('statechange', () => { renderToggle(); renderDevice(); });
+    console.log('[latency] AudioContext', { hint: ui.hint.value, sampleRate: ctx.sampleRate, baseLatency: ctx.baseLatency });
+  }
+
+  function connectMaster() {
+    master.disconnect();
+    limiter.disconnect();
+    if (ui.limiter.checked) master.connect(limiter).connect(ctx.destination);
+    else master.connect(ctx.destination);
+  }
+
+  function makeClickBuffer() {
+    // A 4 ms noise burst with a sharp onset, easy to find in a recording.
+    const sr = ctx.sampleRate;
+    const buffer = new AudioBuffer({ length: Math.round(sr * 0.004), sampleRate: sr });
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * 0.9 * Math.exp(-i / (sr * 0.0008));
+    return buffer;
+  }
+
+  function stealIfFull(t) {
+    while (voices.length >= MAX_VOICES) {
+      const old = voices.shift();
+      old.out.gain.setTargetAtTime(0, t, 0.005);
+      for (const s of old.sources) { try { s.stop(t + 0.03); } catch { /* already stopped */ } }
+    }
+  }
+
+  function track(out, sources, nodes) {
+    const v = { out, sources };
+    voices.push(v);
+    // The first source lasts longest; clean up everything when it ends.
+    sources[0].addEventListener('ended', () => {
+      for (const n of [...sources, ...nodes, out]) n.disconnect();
+      const i = voices.indexOf(v);
+      if (i !== -1) voices.splice(i, 1);
+    }, { once: true });
+  }
+
+  function playDrum(t, edge) {
+    stealIfFull(t);
+    const out = new GainNode(ctx, { gain: 0.5 });
+    out.connect(master);
+    const sources = [];
+    const nodes = [];
+    PARTIALS.forEach((ratio, i) => {
+      const osc = new OscillatorNode(ctx, { frequency: FUNDAMENTAL * ratio });
+      const g = new GainNode(ctx, { gain: 0 });
+      const weight = i === 0 ? 1 - 0.4 * edge : 0.35 + 0.65 * edge; // centre round, edge bright
+      const decay = 0.9 / (1 + i * 0.8);
+      g.gain.setValueAtTime((AMPS[i] * weight) / 3, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
+      osc.connect(g).connect(out);
+      osc.start(t);
+      osc.stop(t + decay + 0.02);
+      sources.push(osc);
+      nodes.push(g);
+    });
+    track(out, sources, nodes);
+  }
+
+  function playClick(t) {
+    stealIfFull(t);
+    const out = new GainNode(ctx, { gain: 1 });
+    out.connect(master);
+    const src = new AudioBufferSourceNode(ctx, { buffer: clickBuffer });
+    src.connect(out);
+    src.start(t);
+    track(out, [src], []);
+  }
+
+  // ---------- Strikes ----------
+
+  function strike(source, eventTime, edge) {
+    const handled = performance.now();
+    if (!ctx || ctx.state !== 'running') {
+      announce('Sound is off. Select Start sound first.');
+      return;
+    }
+    const t = ctx.currentTime;
+    if (voice === 'click') playClick(t); else playDrum(t, edge);
+
+    // Measurement work happens after the sound has started.
+    const base = (ctx.baseLatency ?? 0) * 1000;
+    const output = typeof ctx.outputLatency === 'number' ? ctx.outputLatency * 1000 : null;
+    const inputDelay = handled - eventTime;
+    // Second estimate: how far the sample just scheduled is ahead of the sample the device is playing now.
+    // currentTime moves in 128-frame steps, so expect a few ms of noise.
+    let pipeline = null;
+    if (typeof ctx.getOutputTimestamp === 'function') {
+      const ts = ctx.getOutputTimestamp();
+      if (ts.contextTime > 0) {
+        const playingNow = ts.contextTime + (performance.now() - ts.performanceTime) / 1000;
+        pipeline = (t - playingNow) * 1000;
+      }
+    }
+    strikes.push({
+      n: strikes.length + 1,
+      source,
+      inputDelayMs: round(inputDelay),
+      baseLatencyMs: round(base),
+      outputLatencyMs: output === null ? null : round(output),
+      softwareTotalMs: round(inputDelay + base + (output ?? 0)),
+      softwareTotalPartial: output === null, // true where the browser has no outputLatency (Safari)
+      outputTimestampMs: pipeline === null ? null : round(pipeline),
+      voice,
+      limiter: ui.limiter.checked,
+      latencyHint: ui.hint.value,
+      edge: round(edge, 2),
+      at: new Date().toISOString(),
+    });
+    scheduleRender();
+  }
+
+  ui.pad.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const r = ui.pad.getBoundingClientRect();
+    const dist = Math.hypot(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2));
+    strike(e.pointerType || 'pointer', e.timeStamp, Math.min(1, dist / (r.width / 2)));
+    lastDirect = performance.now();
+    if (e.pointerType === 'touch' || e.pointerType === 'pen') {
+      activePointers.add(e.pointerId);
+      maxTouches = Math.max(maxTouches, activePointers.size);
+    }
+  });
+
+  ui.pad.addEventListener('pointerup', () => { lastDirect = performance.now(); });
+  for (const type of ['pointerup', 'pointercancel']) {
+    window.addEventListener(type, (e) => activePointers.delete(e.pointerId));
+  }
+
+  ui.pad.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    lastDirect = performance.now();
+    if (!e.repeat) strike('keyboard', e.timeStamp, 0);
+  });
+  ui.pad.addEventListener('keyup', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    lastDirect = performance.now();
+  });
+
+  // A click with no pointer or key event just before it comes from assistive tech
+  // (a VoiceOver or TalkBack double-tap). Strike at the centre.
+  ui.pad.addEventListener('click', (e) => {
+    if (performance.now() - lastDirect < CLICK_GUARD_MS) return;
+    strike('assistive tech', e.timeStamp, 0);
+  });
+
+  ui.pad.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  // ---------- Controls ----------
+
+  ui.toggle.addEventListener('click', () => {
+    if (wantSound) {
+      wantSound = false;
+      ctx?.suspend();
+      announce('Sound is off.');
+    } else {
+      wantSound = true;
+      if (!ctx) createContext();
+      // resume() runs inside the click, which gives user activation on every platform.
+      ctx.resume().then(() => announce('Sound is on.'), () => announce('The browser blocked sound.'));
+    }
+    renderToggle();
+  });
+
+  ui.volume.addEventListener('input', () => {
+    if (master) master.gain.setTargetAtTime(Number(ui.volume.value), ctx.currentTime, 0.01);
+  });
+
+  for (const radio of document.querySelectorAll('input[name="voice"]')) {
+    radio.addEventListener('change', () => { voice = radio.value; });
+  }
+
+  ui.limiter.addEventListener('change', () => { if (ctx) connectMaster(); });
+
+  ui.hint.addEventListener('change', () => {
+    if (!ctx) return;
+    const old = ctx;
+    ctx = null;
+    wantSound = false;
+    voices.length = 0;
+    old.close();
+    renderToggle();
+    renderDevice();
+    announce('Latency hint changed. Select Start sound again.');
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && wantSound && ctx && ctx.state !== 'running') ctx.resume();
+  });
+
+  ui.clear.addEventListener('click', () => {
+    strikes = [];
+    maxTouches = 0;
+    scheduleRender();
+    announce('Results cleared.');
+  });
+
+  // ---------- Copy (Async Clipboard, with a fallback for plain http on the local network) ----------
+
+  function legacyCopy(text) {
+    const previousFocus = document.activeElement;
+    const field = Object.assign(document.createElement('textarea'), { value: text });
+    field.setAttribute('readonly', '');
+    field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0';
+    document.body.append(field);
+    field.select();
+    try { return document.execCommand('copy'); }
+    finally { field.remove(); previousFocus?.focus({ preventScroll: true }); }
+  }
+
+  let tipTimer;
+  let lastTip = '';
+  function reportCopy(ok) {
+    clearTimeout(tipTimer);
+    let message = ok ? 'Copied' : 'Copy failed. Open Raw results and copy the text.';
+    if (message === lastTip) message += ' ';
+    lastTip = message;
+    ui.copyTip.textContent = '';
+    requestAnimationFrame(() => { ui.copyTip.textContent = message; });
+    tipTimer = setTimeout(() => { ui.copyTip.textContent = ''; }, 3000);
+  }
+
+  ui.copy.addEventListener('click', async () => {
+    const text = resultsJSON();
+    // On plain http there is no navigator.clipboard; the legacy path must run synchronously in the click.
+    if (!navigator.clipboard) { reportCopy(legacyCopy(text)); return; }
+    try {
+      await navigator.clipboard.writeText(text);
+      reportCopy(true);
+    } catch {
+      reportCopy(legacyCopy(text));
+    }
+  });
+
+  // ---------- Rendering ----------
+
+  let renderQueued = false;
+  function scheduleRender() {
+    if (renderQueued) return;
+    renderQueued = true;
+    requestAnimationFrame(() => { renderQueued = false; renderResults(); });
+  }
+
+  function renderResults() {
+    ui.count.textContent = strikes.length;
+    const partial = strikes.some((s) => s.softwareTotalPartial) ? ' (partial: no output latency)' : '';
+    ui.total.textContent = strikes.length ? `${median(strikes.map((s) => s.softwareTotalMs)).toFixed(1)} ms${partial}` : '–';
+    ui.input.textContent = strikes.length ? `${median(strikes.map((s) => s.inputDelayMs)).toFixed(1)} ms` : '–';
+    ui.touches.textContent = maxTouches;
+
+    const rows = strikes.slice(-10).reverse().map((s) => {
+      const tr = document.createElement('tr');
+      const output = s.baseLatencyMs + (s.outputLatencyMs ?? 0);
+      const total = s.softwareTotalMs.toFixed(1) + (s.softwareTotalPartial ? ' (partial)' : '');
+      const stamp = s.outputTimestampMs === null ? '–' : s.outputTimestampMs.toFixed(1);
+      for (const value of [s.n, s.source, s.inputDelayMs.toFixed(1), output.toFixed(1), total, stamp]) {
+        const td = document.createElement('td');
+        td.textContent = value;
+        tr.append(td);
+      }
+      return tr;
+    });
+    ui.rows.replaceChildren(...rows);
+    if (ui.raw.open) ui.log.textContent = resultsJSON();
+  }
+
+  ui.raw.addEventListener('toggle', () => { if (ui.raw.open) ui.log.textContent = resultsJSON(); });
+
+  function deviceFacts() {
+    const facts = {
+      'User agent': navigator.userAgent,
+      'Max touch points': navigator.maxTouchPoints,
+      'Pointer': matchMedia('(pointer: coarse)').matches ? 'coarse' : 'fine',
+      'Viewport (CSS px)': `${innerWidth} × ${innerHeight} @ ${devicePixelRatio}x`,
+      'Reduced motion': matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduce' : 'no preference',
+      'Audio session API': 'audioSession' in navigator ? `yes (${navigator.audioSession.type})` : 'no',
+      'Secure context': window.isSecureContext ? 'yes' : 'no',
+      'Latency hint': ui.hint.value,
+    };
+    if (ctx) {
+      facts['Audio state'] = ctx.state;
+      facts['Sample rate'] = `${ctx.sampleRate} Hz`;
+      facts['Base latency'] = typeof ctx.baseLatency === 'number' ? `${(ctx.baseLatency * 1000).toFixed(1)} ms` : 'not supported';
+      facts['Output latency'] = typeof ctx.outputLatency === 'number' ? `${(ctx.outputLatency * 1000).toFixed(1)} ms` : 'not supported';
+    } else {
+      facts['Audio state'] = 'not started';
+    }
+    return facts;
+  }
+
+  function renderDevice() {
+    const items = Object.entries(deviceFacts()).map(([k, v]) => {
+      const div = document.createElement('div');
+      const dt = document.createElement('dt');
+      const dd = document.createElement('dd');
+      dt.textContent = k;
+      dd.textContent = v;
+      div.append(dt, dd);
+      return div;
+    });
+    ui.device.replaceChildren(...items);
+  }
+
+  function renderToggle() {
+    ui.toggle.textContent = wantSound ? 'Stop sound' : 'Start sound';
+  }
+
+  let lastStatus = '';
+  function announce(message) {
+    if (message === lastStatus) message += ' '; // VoiceOver skips a repeated message
+    lastStatus = message;
+    ui.status.textContent = message;
+  }
+
+  function resultsJSON() {
+    return JSON.stringify({ device: deviceFacts(), maxTouches, strikes }, null, 2);
+  }
+
+  function median(values) {
+    const s = [...values].sort((a, b) => a - b);
+    const m = s.length >> 1;
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  }
+
+  function round(n, digits = 1) {
+    const f = 10 ** digits;
+    return Math.round(n * f) / f;
+  }
+
+  // outputLatency changes after the stream starts, so refresh the device facts.
+  setInterval(() => { if (ctx && ctx.state === 'running') renderDevice(); }, 1000);
+  addEventListener('resize', renderDevice);
+  renderDevice();
+  renderToggle();
+</script>
+</body>
+</html>
